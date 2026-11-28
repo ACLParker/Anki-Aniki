@@ -1,0 +1,185 @@
+/* Anki Aniki dashboard. Colours are role tokens; light and dark are both chosen, not flipped. */
+.aniki {
+  color-scheme: dark;
+  --page: #0d0d0d;
+  --surface: #1a1a19;
+  --surface-2: #232321;
+  --ink: #f0efec;
+  --ink-2: #c3c2b7;
+  --muted: #898781;
+  --grid: #2c2c2a;
+  --axis: #383835;
+  --border: rgba(255, 255, 255, 0.10);
+  --accent: #3987e5;
+  --accent-ink: #ffffff;
+  --track: #0d366b;
+  /* answer buttons, in stack order */
+  --again: #d55181;
+  --hard: #c98500;
+  --good: #199e70;
+  --easy: #3987e5;
+  /* card stages, in stack order */
+  --new: #3987e5;
+  --learning: #d95926;
+  --young: #199e70;
+  --mature: #c98500;
+  --suspended: #55544f;
+  --ok: #0ca30c;
+  --bad: #e66767;
+}
+.aniki[data-theme="light"] {
+  color-scheme: light;
+  --page: #f9f9f7;
+  --surface: #fcfcfb;
+  --surface-2: #f0efec;
+  --ink: #0b0b0b;
+  --ink-2: #52514e;
+  --muted: #898781;
+  --grid: #e1e0d9;
+  --axis: #c3c2b7;
+  --border: rgba(11, 11, 11, 0.10);
+  --accent: #2a78d6;
+  --track: #cde2fb;
+  --again: #e87ba4;
+  --hard: #eda100;
+  --good: #1baf7a;
+  --easy: #2a78d6;
+  --new: #2a78d6;
+  --learning: #eb6834;
+  --young: #1baf7a;
+  --mature: #eda100;
+  --suspended: #c3c2b7;
+  --ok: #006300;
+  --bad: #d03b3b;
+}
+
+html, body { margin: 0 !important; padding: 0 !important; background: #0d0d0d; }
+.aniki {
+  min-height: 100vh; box-sizing: border-box; background: var(--page); color: var(--ink);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", "Yu Gothic UI", "Meiryo", sans-serif;
+  padding: 0 24px 48px; text-align: left;
+}
+.aniki *, .aniki *::before, .aniki *::after { box-sizing: border-box; }
+.aniki .wrap { max-width: 1800px; margin: 0 auto; }
+
+.aniki header { display: flex; align-items: center; gap: 20px; padding: 18px 0 14px; flex-wrap: wrap; }
+.aniki h1 { font-size: 18px; font-weight: 650; margin: 0; letter-spacing: 0.01em; }
+.aniki h1 small { font-weight: 400; color: var(--muted); font-size: 13px; margin-left: 8px; }
+.aniki nav { display: flex; gap: 2px; margin-left: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 9px; padding: 3px; }
+.aniki nav button { border: 0; background: none; color: var(--ink-2); font: inherit; padding: 6px 14px; border-radius: 6px; cursor: pointer; }
+.aniki nav button:hover { color: var(--ink); }
+.aniki nav button[aria-selected="true"] { background: var(--surface-2); color: var(--ink); font-weight: 600; }
+.aniki .ghost { border: 1px solid var(--border); background: none; color: var(--ink-2); font: inherit; padding: 6px 12px; border-radius: 7px; cursor: pointer; }
+.aniki .ghost:hover { color: var(--ink); background: var(--surface); }
+.aniki .primary { border: 0; background: var(--accent); color: #fff; font: inherit; font-weight: 600; padding: 9px 18px; border-radius: 7px; cursor: pointer; }
+.aniki .primary:disabled { opacity: 0.45; cursor: default; }
+.aniki :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.aniki .banner { background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; color: var(--ink-2); }
+.aniki .banner b { color: var(--ink); }
+
+.aniki .grid { display: grid; gap: 14px; }
+.aniki .tiles { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); margin-bottom: 14px; }
+.aniki .two { grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); margin-bottom: 14px; }
+.aniki .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; min-width: 0; margin-bottom: 14px; }
+.aniki .grid > .card { margin-bottom: 0; }
+.aniki .card h2 { font-size: 13px; font-weight: 600; margin: 0 0 2px; color: var(--ink); }
+.aniki .card .sub { color: var(--muted); font-size: 12px; margin: 0 0 12px; }
+.aniki .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+
+.aniki .tile .label { color: var(--ink-2); font-size: 12px; }
+.aniki .tile .value { font-size: 28px; font-weight: 650; line-height: 1.15; margin-top: 4px; }
+.aniki .tile .value small { font-size: 14px; font-weight: 400; color: var(--muted); }
+.aniki .tile .note { color: var(--muted); font-size: 12px; margin-top: 4px; }
+.aniki .tile.hero .value { font-size: 48px; }
+.aniki .meter { height: 8px; border-radius: 4px; background: var(--track); overflow: hidden; margin-top: 10px; }
+.aniki .meter > i { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
+.aniki .meter.done > i { background: var(--ok); }
+
+.aniki .seg { display: flex; gap: 2px; height: 28px; }
+.aniki .seg > div { border-radius: 4px; min-width: 3px; color: #fff; font-size: 12px; font-weight: 600; line-height: 28px; padding-left: 8px; white-space: nowrap; overflow: visible; }
+.aniki .seg > div.dark-label { color: #0b0b0b; }
+.aniki .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 10px; color: var(--ink-2); font-size: 12px; }
+.aniki .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.aniki .legend b { color: var(--ink); font-weight: 600; }
+
+.aniki .chips { display: flex; gap: 4px; flex-wrap: wrap; }
+.aniki .chips button { border: 1px solid var(--border); background: none; color: var(--ink-2); font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 999px; cursor: pointer; }
+.aniki .chips button[aria-pressed="true"] { background: var(--surface-2); color: var(--ink); border-color: var(--axis); font-weight: 600; }
+
+.aniki svg { display: block; width: 100%; overflow: visible; }
+.aniki svg text { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.aniki svg .gridline { stroke: var(--grid); stroke-width: 1; }
+.aniki svg .baseline { stroke: var(--axis); stroke-width: 1; }
+.aniki svg .band { fill: transparent; }
+.aniki svg .band:hover, .aniki svg .band.on { fill: var(--ink); fill-opacity: 0.05; }
+.aniki svg .goal { stroke: var(--ink-2); stroke-width: 1; }
+
+.aniki #tip { position: fixed; z-index: 50; pointer-events: none; background: var(--surface-2); color: var(--ink); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 12px; box-shadow: 0 6px 24px rgba(0,0,0,0.35); max-width: 280px; display: none; }
+.aniki #peek { position: fixed; z-index: 40; pointer-events: none; opacity: 0; transition: opacity 0.18s ease; background: var(--surface-2); color: var(--ink); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; font-size: 13px; line-height: 1.45; max-width: 480px; white-space: normal; box-shadow: 0 6px 24px rgba(0,0,0,0.35); }
+.aniki #peek.on { opacity: 1; }
+.aniki #peek .jp { font-size: 17px; font-weight: 500; }
+.aniki #peek .rd { color: var(--muted); font-size: 12px; margin-left: 8px; }
+.aniki #tip .t { font-weight: 600; margin-bottom: 4px; }
+.aniki #tip .r { display: flex; justify-content: space-between; gap: 16px; color: var(--ink-2); }
+.aniki #tip .r b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.aniki #tip i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+
+.aniki table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.aniki th { text-align: left; font-weight: 600; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--axis); white-space: nowrap; }
+.aniki th.sortable { cursor: pointer; user-select: none; }
+.aniki th.sortable:hover { color: var(--ink); }
+.aniki td { padding: 7px 10px 7px 0; border-bottom: 1px solid var(--grid); vertical-align: middle; color: var(--ink-2); }
+.aniki td.num, .aniki th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.aniki td .jp { font-size: 17px; color: var(--ink); font-weight: 500; }
+.aniki td .rd { color: var(--muted); font-size: 12px; margin-left: 8px; }
+.aniki table.fixed { table-layout: fixed; }
+.aniki table.fixed td { white-space: nowrap; }
+.aniki td.word, .aniki td.meaning { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aniki .card { overflow: hidden; }
+.aniki .scroll { max-height: max(420px, calc(100vh - 300px)); overflow: auto; }
+.aniki .scroll > table { min-width: 860px; }
+.aniki .scroll thead th { position: sticky; top: 0; background: var(--surface); z-index: 1; }
+.aniki .mini { display: inline-block; width: 54px; height: 6px; border-radius: 3px; background: var(--track); vertical-align: middle; margin-right: 8px; overflow: hidden; }
+.aniki .mini > i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+.aniki .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+.aniki .badge { display: inline-block; font-size: 11px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--axis); color: var(--ink-2); white-space: nowrap; }
+.aniki .empty { color: var(--muted); padding: 18px 0; text-align: center; }
+.aniki input[type="search"], .aniki input[type="text"], .aniki input[type="number"], .aniki input[type="time"], .aniki select {
+  background: var(--page); color: var(--ink); border: 1px solid var(--axis); border-radius: 7px; padding: 7px 10px; font: inherit; }
+.aniki .toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+
+/* quiz */
+.aniki .quiz { max-width: 640px; margin: 0 auto; }
+.aniki .quiz .prompt { text-align: center; padding: 26px 0 22px; }
+.aniki .quiz .prompt .big { font-size: 54px; font-weight: 500; line-height: 1.2; }
+.aniki .quiz .prompt .big.en { font-size: 26px; }
+.aniki .quiz .prompt .hint { color: var(--muted); margin-top: 6px; min-height: 20px; }
+.aniki .quiz .opts { display: grid; gap: 8px; }
+.aniki .quiz .opts button { text-align: left; background: var(--page); color: var(--ink); border: 1px solid var(--axis); border-radius: 9px; padding: 12px 14px; font: inherit; font-size: 15px; cursor: pointer; display: flex; gap: 12px; align-items: baseline; }
+.aniki .quiz .opts button:hover:not(:disabled) { border-color: var(--accent); }
+.aniki .quiz .opts button kbd { color: var(--muted); font: inherit; font-size: 12px; border: 1px solid var(--axis); border-radius: 4px; padding: 0 6px; }
+.aniki .quiz .opts button.right { border-color: var(--ok); box-shadow: inset 0 0 0 1px var(--ok); }
+.aniki .quiz .opts button.wrong { border-color: var(--bad); box-shadow: inset 0 0 0 1px var(--bad); }
+.aniki .quiz .opts button .mark { margin-left: auto; font-size: 12px; color: var(--ink-2); }
+.aniki .quiz .foot { display: flex; justify-content: space-between; align-items: center; margin-top: 16px; color: var(--muted); font-size: 12px; min-height: 36px; }
+.aniki .quiz .next { display: flex; align-items: center; gap: 10px; }
+.aniki .quiz .next b { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.aniki .quiz .drain { height: 2px; background: var(--grid); border-radius: 1px; margin-top: 12px; overflow: hidden; }
+.aniki .quiz .drain > i { display: block; height: 100%; width: 100%; background: var(--muted); transform-origin: left; animation: aniki-drain linear forwards; }
+@keyframes aniki-drain { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+.aniki .result-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
+.aniki .result-head .actions { display: flex; gap: 8px; }
+.aniki .verdict { font-weight: 600; color: var(--ink); }
+.aniki .verdict.bad::before { content: '✕  '; color: var(--bad); }
+.aniki .verdict.good::before { content: '✓  '; color: var(--ok); }
+.aniki .form { display: grid; grid-template-columns: 220px 1fr; gap: 14px 18px; align-items: center; max-width: 720px; }
+.aniki .form label { color: var(--ink-2); }
+.aniki .form .help { color: var(--muted); font-size: 12px; margin-top: 3px; }
+.aniki .days { display: flex; gap: 4px; }
+.aniki .days button { width: 38px; }
+.aniki .saved { color: var(--ink-2); margin-left: 12px; }
+@media (max-width: 720px) {
+  .aniki .two { grid-template-columns: 1fr; }
+  .aniki .form { grid-template-columns: 1fr; }
+}

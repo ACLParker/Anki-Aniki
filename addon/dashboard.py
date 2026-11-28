@@ -1,0 +1,224 @@
+"""The dashboard window: an Anki web view fed by stats.py."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import traceback
+
+from aqt import gui_hooks, mw
+from aqt.qt import QAction, QDialog, QEvent, Qt, QVBoxLayout
+from aqt.theme import theme_manager
+from aqt.utils import restoreGeom, saveGeom, tooltip
+from aqt.webview import AnkiWebView
+
+from . import aniki_common as common
+from . import page, stats
+from .bridge import bridge
+
+DAEMON_FRESH_MS = 90_000
+
+
+def _rows(sql: str) -> list[dict]:
+    try:
+        con = common.open_db()
+        try:
+            return [dict(r) for r in con.execute(sql)]
+        finally:
+            con.close()
+    except Exception:
+        traceback.print_exc()
+        return []
+
+
+def payload() -> dict:
+    cfg = common.load_config()
+    col = mw.col
+    theme = "dark" if theme_manager.night_mode else "light"
+    daemon = common.read_json(common.DAEMON_PATH) or {}
+    lock = common.read_json(common.LOCK_PATH) or {}
+    status = common.read_json(common.STATUS_PATH) or {}
+    if lock.get("active") and status.get("lock_id") == lock.get("id"):
+        lock["done"] = status.get("done", 0)
+    warden = {
+        "running": common.now_ms() - int(daemon.get("heartbeat") or 0) < DAEMON_FRESH_MS,
+        "lock": lock if lock.get("active") else None,
+    }
+    if col is None:
+        return {"stats": {"deck": cfg["deck"], "deck_found": False, "goal": cfg["goal"]},
+                "config": cfg, "theme": theme, "warden": warden}
+    data = stats.build(
+        col.db, cfg,
+        rollover=int(col.get_config("rollover", 4) or 4),
+        crt=int(col.db.scalar("select crt from col") or 0),
+        locks=_rows("select * from locks order by started desc limit 500"),
+        quiz_rows=_rows("select quiz_id, cid, mode, correct, ms from quiz_answers"),
+    )
+    return {"stats": data, "config": cfg, "theme": theme, "warden": warden}
+
+
+def save_quiz(arg: dict) -> None:
+    answers = arg.get("answers") or []
+    if not answers:
+        return
+    con = common.open_db()
+    try:
+        with con:
+            con.executemany(
+                "insert into quiz_answers (quiz_id, ts, cid, mode, correct, ms) values (?,?,?,?,?,?)",
+                [(int(arg["quiz_id"]), common.now_ms(), int(a["cid"]), str(arg.get("mode") or ""),
+                  1 if a.get("correct") else 0, int(a.get("ms") or 0)) for a in answers],
+            )
+    finally:
+        con.close()
+
+
+_SOUND = re.compile(r"\[sound:([^\]]+)\]")
+# the note field holding the word's own pronunciation clip, most specific name first
+AUDIO_FIELDS = ("word audio", "vocab audio", "expression audio", "audio")
+
+
+def play_word_audio(cid: int) -> bool:
+    """Play the pronunciation clip of the word on card `cid` (not the sentence audio)."""
+    col = mw.col
+    if col is None:
+        return False
+    row = col.db.first(
+        "select n.mid, n.flds from notes n join cards c on c.nid = n.id where c.id = ?", int(cid))
+    if not row:
+        return False
+    mid, flds = row
+    fields = (flds or "").split("\x1f")
+    by_name = {(name or "").lower(): int(ord_) for ord_, name in
+               col.db.all("select ord, name from fields where ntid = ?", mid)}
+    for name in AUDIO_FIELDS:
+        ord_ = by_name.get(name)
+        if ord_ is None or ord_ >= len(fields):
+            continue
+        match = _SOUND.search(fields[ord_])
+        if not match:
+            continue
+        path = os.path.join(col.media.dir(), os.path.basename(match.group(1)))
+        if os.path.exists(path):
+            from aqt.sound import av_player
+            av_player.play_file(path)
+            return True
+    return False
+
+
+class Dashboard(QDialog):
+    def __init__(self) -> None:
+        super().__init__(None, Qt.WindowType.Window)
+        self.setWindowTitle("Anki Aniki")
+        self.resize(1200, 880)
+        self.web = AnkiWebView(parent=self, title="anki aniki dashboard")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.web)
+        self.web.set_bridge_command(self.on_cmd, self)
+        self.web.stdHtml(page.body("dark" if theme_manager.night_mode else "light"))
+        restoreGeom(self, "anikiDashboard")
+
+    def on_cmd(self, cmd: str):
+        if not cmd.startswith("aniki:"):
+            return None
+        try:
+            _, name, raw = cmd.split(":", 2)
+            arg = json.loads(raw) if raw else None
+            if name == "load":
+                return payload()
+            if name == "save_config" and isinstance(arg, dict):
+                return {"ok": True, "config": common.save_config(arg)}
+            if name == "quiz_save" and isinstance(arg, dict):
+                save_quiz(arg)
+                return {"ok": True}
+            if name == "play_audio" and isinstance(arg, dict):
+                return {"ok": play_word_audio(int(arg.get("cid") or 0))}
+        except Exception:
+            traceback.print_exc()
+            return {"ok": False}
+        return None
+
+    def refresh(self) -> None:
+        if self.isVisible():
+            self.web.eval("window.anikiRefresh && anikiRefresh()")
+
+    def changeEvent(self, event) -> None:
+        # coming back from a review session: show fresh numbers
+        if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow():
+            self.refresh()
+        super().changeEvent(event)
+
+    def closeEvent(self, event) -> None:
+        saveGeom(self, "anikiDashboard")
+        super().closeEvent(event)
+
+    def reject(self) -> None:
+        saveGeom(self, "anikiDashboard")
+        super().reject()
+
+
+_dialog: Dashboard | None = None
+
+
+def lock_active() -> bool:
+    return bool((common.read_json(common.LOCK_PATH) or {}).get("active"))
+
+
+def open_dashboard(*_args) -> None:
+    global _dialog
+    if lock_active():
+        # the dashboard (and its quizzes) is for after the day's words, not instead of them
+        tooltip("The dashboard opens again once today's lock is done.", period=4000)
+        return
+    if _dialog is None:
+        _dialog = Dashboard()
+    else:
+        _dialog.refresh()
+    _dialog.show()
+    _dialog.raise_()
+    _dialog.activateWindow()
+
+
+def _close(*_args) -> None:
+    global _dialog
+    if _dialog is not None:
+        _dialog.close()
+        _dialog = None
+
+
+_reopen_after_lock = False
+
+
+def _lock_started() -> None:
+    """A lock is for the reviews: put the dashboard away until it is over."""
+    global _reopen_after_lock
+    if _dialog is not None and _dialog.isVisible():
+        _reopen_after_lock = True
+        _dialog.hide()
+
+
+def _lock_ended() -> None:
+    global _reopen_after_lock
+    if _reopen_after_lock and _dialog is not None:
+        _dialog.show()
+        _dialog.refresh()
+    _reopen_after_lock = False
+
+
+def _toolbar_link(links: list, toolbar) -> None:
+    # the link doubles as the lock's progress readout: see Bridge.toolbar_text
+    links.append(toolbar.create_link(
+        "aniki", bridge.toolbar_text(), open_dashboard, tip=bridge.toolbar_tip(), id="aniki",
+    ))
+
+
+def setup() -> None:
+    action = QAction("Anki Aniki dashboard", mw)
+    action.triggered.connect(open_dashboard)
+    mw.form.menuTools.addAction(action)
+    gui_hooks.top_toolbar_did_init_links.append(_toolbar_link)
+    gui_hooks.profile_will_close.append(_close)
+    bridge.on_change = lambda: _dialog.refresh() if _dialog is not None else None
+    bridge.on_lock_start = _lock_started
+    bridge.on_lock_end = _lock_ended
