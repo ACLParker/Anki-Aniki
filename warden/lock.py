@@ -94,6 +94,7 @@ class LockSession:
         self.last_forced = 0.0
         self.parked_logged = False
         self.mixer_until = 0.0
+        self.allowed_before: set[int] | None = None
 
     # ------------------------------------------------------------------ run
     def run(self) -> str:
@@ -237,6 +238,13 @@ class LockSession:
                     anki_running = True
                 if user32.IsWindowVisible(hwnd) and not self._set_aside(hwnd, exe):
                     allowed.append(hwnd)
+        # A window that opens mid-lock goes in front of the other allowed windows, as a new
+        # window normally does. One shown without the focus (the notepad) would otherwise be
+        # lifted above the black *behind* the others, and stay hidden under a big foobar window.
+        appeared = [h for h in allowed if h not in self.allowed_before] if self.allowed_before is not None else []
+        self.allowed_before = set(allowed)
+        if appeared:
+            allowed = appeared + [h for h in allowed if h not in appeared]
         self.allowed_now = allowed
 
         mains = self._switchable(allowed)
@@ -269,7 +277,7 @@ class LockSession:
 
         # the black over everything, the allowed programs over the black
         sunk = any(not win32.ex_style(h) & win32.WS_EX_TOPMOST for h in self.backdrop.hwnds)
-        if sunk or self._out_of_order(windows, allowed):
+        if sunk or appeared or self._out_of_order(windows, allowed):
             self._arrange(allowed, now)
 
         # who has the keyboard?
