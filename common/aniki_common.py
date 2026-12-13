@@ -6,7 +6,8 @@ so edit it here, not there.
 Everything both sides need to agree on lives in %APPDATA%\\AnkiAniki:
   config.json   user settings (edited by hand or from the dashboard)
   lock.json     warden -> add-on : "a lock is active, started at T, goal N"
-  status.json   add-on -> warden : "N of goal done, deck exhausted or not"
+  status.json   add-on -> warden : "N of goal done, deck exhausted or not";
+                                   with no lock on, "N new words learned today"
   notepad.txt   what is written in the add-on's notepad
   aniki.db      lock history and quiz results
 """
@@ -36,7 +37,9 @@ DEFAULT_CONFIG = {
     # --- the lock -----------------------------------------------------------
     "enabled": True,
     "deck": "Kaishi 1.5k",
-    # distinct words that must be answered Good or Easy before the lock opens
+    # new words to learn each study day: cards first seen that day and taken through
+    # their learning steps. 10 is a light pace, 20 a steady one, 30 an intensive one.
+    # Anki's own "New cards/day" for the deck must be at least this.
     "goal": 20,
     # local wall-clock time, 24h
     "lock_time": "18:00",
@@ -195,8 +198,8 @@ create table if not exists locks (
     ended     integer,            -- epoch ms, null while the lock is active
     goal      integer not null,   -- frozen when the lock engages; later edits don't shorten it
     deck      text    not null default '',
-    done      integer not null default 0,
-    outcome   text,               -- 'completed' | 'exhausted' | 'escaped' | 'test' | 'fault' | 'skipped'
+    done      integer not null default 0,   -- new words learned that day (before Dec 2026: words passed)
+    outcome   text,               -- 'completed' | 'early' | 'exhausted' | 'escaped' | 'test' | 'fault' | 'skipped'
     strays    integer not null default 0   -- times another program was pushed away
 );
 create index if not exists locks_day on locks(day);

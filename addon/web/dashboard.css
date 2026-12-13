@@ -13,11 +13,12 @@
   --accent: #3987e5;
   --accent-ink: #ffffff;
   --track: #0d366b;
-  /* answer buttons, in stack order */
-  --again: #d55181;
+  /* answer buttons, in stack order. Again red and Good blue, as in the reviewer (addon/buttons.py).
+     Validated as a set: adjacent CVD separation >= 8.8, normal-vision >= 15.7, all >= 3:1 on the surface */
+  --again: #d94f5c;
   --hard: #c98500;
-  --good: #199e70;
-  --easy: #3987e5;
+  --good: #3987e5;
+  --easy: #199e70;
   /* card stages, in stack order */
   --new: #3987e5;
   --learning: #d95926;
@@ -40,10 +41,10 @@
   --border: rgba(11, 11, 11, 0.10);
   --accent: #2a78d6;
   --track: #cde2fb;
-  --again: #e87ba4;
+  --again: #d03b3b;
   --hard: #eda100;
-  --good: #1baf7a;
-  --easy: #2a78d6;
+  --good: #2a78d6;
+  --easy: #1baf7a;
   --new: #2a78d6;
   --learning: #eb6834;
   --young: #1baf7a;
@@ -176,6 +177,8 @@ html, body { margin: 0 !important; padding: 0 !important; background: #0d0d0d; }
 .aniki .form { display: grid; grid-template-columns: 220px 1fr; gap: 14px 18px; align-items: center; max-width: 720px; }
 .aniki .form label { color: var(--ink-2); }
 .aniki .form .help { color: var(--muted); font-size: 12px; margin-top: 3px; }
+.aniki .form .help.warn { color: var(--ink-2); }
+.aniki .form .help.warn::before { content: '⚠  '; color: var(--ink); }
 .aniki .days { display: flex; gap: 4px; }
 .aniki .days button { width: 38px; }
 .aniki .saved { color: var(--ink-2); margin-left: 12px; }

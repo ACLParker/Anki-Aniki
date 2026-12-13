@@ -46,7 +46,7 @@ def payload() -> dict:
     }
     if col is None:
         return {"stats": {"deck": cfg["deck"], "deck_found": False, "goal": cfg["goal"]},
-                "config": cfg, "theme": theme, "warden": warden}
+                "config": cfg, "theme": theme, "warden": warden, "deck_new_limit": None}
     data = stats.build(
         col.db, cfg,
         rollover=int(col.get_config("rollover", 4) or 4),
@@ -54,7 +54,29 @@ def payload() -> dict:
         locks=_rows("select * from locks order by started desc limit 500"),
         quiz_rows=_rows("select quiz_id, cid, mode, correct, ms from quiz_answers"),
     )
-    return {"stats": data, "config": cfg, "theme": theme, "warden": warden}
+    return {"stats": data, "config": cfg, "theme": theme, "warden": warden,
+            "deck_new_limit": deck_new_limit(col, cfg["deck"])}
+
+
+def deck_new_limit(col, deck: str) -> int | None:
+    """Anki's own New cards/day for the deck: a limit set on the deck itself if
+    there is one (today only, or always), else its options preset's."""
+    try:
+        did = col.decks.id_for_name(deck)
+        if not did:
+            return None
+        info = col.decks.get(did) or {}
+        if info.get("dyn"):
+            return None
+        today = info.get("newLimitToday") or {}
+        if today.get("limit") is not None and today.get("today") == col.sched.today:
+            return int(today["limit"])
+        if info.get("newLimit") is not None:
+            return int(info["newLimit"])
+        return int(col.decks.config_dict_for_deck_id(did)["new"]["perDay"])
+    except Exception:
+        traceback.print_exc()
+        return None
 
 
 def save_quiz(arg: dict) -> None:

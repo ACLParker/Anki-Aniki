@@ -12,7 +12,7 @@ A widget is a module in this folder with a class named `Widget`:
 
     update(state)
         Called about twice a second with a dict:
-          done, goal      words marked Good/Easy so far, and the target
+          done, goal      new words learned today so far, and the target
           elapsed         seconds since the lock engaged
           message         '' or a short notice ("Waiting for Anki…")
           hotkey          the hatch shortcut, formatted for display
@@ -38,7 +38,7 @@ class Widget:
     def update(self, state: dict) -> None:
         if not self.primary:
             return
-        text = "Anki Aniki   ·   %d / %d   ·   %s opens the emergency hatch" % (
+        text = "Anki Aniki   ·   %d / %d new words   ·   %s opens the emergency hatch" % (
             min(state["done"], state["goal"]), state["goal"], state["hotkey"])
         if state.get("mixer_hotkey"):
             text += "   ·   %s the volume mixer" % state["mixer_hotkey"]

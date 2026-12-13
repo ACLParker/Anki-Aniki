@@ -2,8 +2,13 @@
 
 The warden (a separate process) owns the screen. It cannot see inside Anki, so
 once a second this module answers one question for it in status.json:
-how many distinct words of the deck have been marked Good/Easy since the lock
-began, and is there anything left to study today?
+how many new words of the deck have been learned today (first seen today and
+taken through their learning steps; see stats.new_learned), and is there
+anything left to study today? A rehearsal counts from the moment it began
+instead, so a day whose goal is already met can still be rehearsed.
+
+With no lock on, it reports today's count every few seconds, so the warden
+can leave the screen alone at lock time when the day's goal is already met.
 """
 from __future__ import annotations
 
@@ -62,9 +67,11 @@ class Bridge:
                 self._lock_ended(lock)
             if now - self.last_idle_beat >= IDLE_HEARTBEAT_S:
                 self.last_idle_beat = now
-                common.write_json(common.STATUS_PATH, {
-                    "heartbeat": common.now_ms(), "idle": True, "ready": mw.col is not None,
-                })
+                status = {"heartbeat": common.now_ms(), "idle": True, "ready": mw.col is not None}
+                today = self._today()
+                if today:
+                    status["today"] = today
+                common.write_json(common.STATUS_PATH, status)
             return
 
         if self.active_id != lock.get("id"):
@@ -91,9 +98,10 @@ class Bridge:
         cfg = common.load_config()
         deck = lock.get("deck") or cfg["deck"]
         ids = stats.deck_ids(col.db, deck)
-        done = stats.progress_since(
-            col.db, ids, int(lock.get("started") or 0), int(float(cfg["min_answer_seconds"]) * 1000)
-        )
+        started = int(lock.get("started") or 0)
+        # the whole study day the lock belongs to; a rehearsal only from its own start
+        since = started if lock.get("kind") == "test" else stats.day_start_ms(started, _rollover(col))
+        done = stats.new_learned(col.db, ids, since, int(float(cfg["min_answer_seconds"]) * 1000))
         if now - self.last_counts_at >= COUNTS_EVERY_S or done != self.last_status.get("done"):
             self.last_counts_at = now
             self.counts = self._counts(deck)
@@ -120,6 +128,25 @@ class Bridge:
         if done != self.last_status.get("done") and self.on_change:
             self.on_change()
         self.last_status = status
+
+    def _today(self) -> dict | None:
+        """Today's new words, for the warden to read at lock time; None if Anki can't say."""
+        col = mw.col
+        if col is None or mw.progress.busy():
+            return None
+        try:
+            cfg = common.load_config()
+            start = stats.day_start_ms(common.now_ms(), _rollover(col))
+            ids = stats.deck_ids(col.db, cfg["deck"])
+            return {
+                "deck": cfg["deck"], "day_start": start, "day_end": start + 86_400_000,
+                "new": stats.new_learned(col.db, ids, start, int(float(cfg["min_answer_seconds"]) * 1000)),
+            }
+        except Exception:
+            if not self.error_logged:      # once, not every few seconds; the lock then engages as usual
+                self.error_logged = True
+                traceback.print_exc()
+            return None
 
     def _counts(self, deck: str):
         try:
@@ -181,8 +208,8 @@ class Bridge:
         if self.progress is None:
             return "Anki Aniki: stats, sessions and quizzes"
         hotkey = " + ".join(part.capitalize() for part in common.load_config()["hatch_hotkey"].split("+"))
-        return "Anki Aniki lock: %d of %d words marked Good or Easy. Emergency hatch: %s" % (
-            self.progress[0], self.progress[1], hotkey)
+        return ("Anki Aniki lock: %d of %d new words learned today (first seen today, through every "
+                "learning step). Emergency hatch: %s" % (self.progress[0], self.progress[1], hotkey))
 
     def paint_toolbar(self) -> None:
         """Update the link in place (a full toolbar redraw would flicker on every answer)."""
@@ -193,6 +220,14 @@ class Bridge:
                 % (json.dumps(self.toolbar_text()), json.dumps(self.toolbar_tip())))
         except Exception:
             traceback.print_exc()
+
+
+def _rollover(col) -> int:
+    """The hour Anki's study day turns over (4 AM unless changed in Preferences)."""
+    try:
+        return int(col.get_config("rollover", 4) or 4)
+    except Exception:
+        return 4
 
 
 bridge = Bridge()

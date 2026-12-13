@@ -102,7 +102,7 @@ def cmd_install(args: list[str]) -> int:
             cmd_stop([])
     cmd_start([])
     print("\nRestart Anki once so it loads the add-on (Tools > Anki Aniki dashboard).")
-    print("Lock: %s daily, %d words of %s. Emergency hatch: %s, then type the phrase." % (
+    print("Lock: %s daily until %d new words of %s are learned. Emergency hatch: %s, then type the phrase." % (
         cfg["lock_time"], cfg["goal"], cfg["deck"], cfg["hatch_hotkey"]))
     return 0
 
@@ -167,9 +167,13 @@ def cmd_status(_args: list[str]) -> int:
     print("Starts at logon :", "yes" if run else "no")
     print("Add-on in Anki  :", "installed" if os.path.exists(addon) else "NOT installed")
     print("Add-on heartbeat:", "%.0f s ago" % age if status else "never seen (is Anki running, restarted since install?)")
-    print("Lock            : %s, %s at %s on days %s, %d words of %s" % (
+    print("Lock            : %s, %s at %s on days %s, %d new words of %s a day" % (
         "enabled" if cfg["enabled"] else "DISABLED", "daily" if len(cfg["lock_days"]) == 7 else "some days",
         cfg["lock_time"], cfg["lock_days"], cfg["goal"], cfg["deck"]))
+    today = status.get("today") or {}
+    if status.get("idle") and age < 30 and today.get("deck") == cfg["deck"]:
+        print("New words today : %d of %d%s" % (today.get("new") or 0, cfg["goal"],
+                                               " (goal met)" if (today.get("new") or 0) >= cfg["goal"] else ""))
     print("Allowed programs:", ", ".join(cfg["allowed_apps"]))
     print("Hatch           : %s, then type: %s" % (cfg["hatch_hotkey"], cfg["hatch_phrase"]))
     con = common.open_db()

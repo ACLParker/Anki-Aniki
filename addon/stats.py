@@ -5,6 +5,11 @@ the tests wrap sqlite3 the same way), so this runs outside Anki too.
 
 Anki answer buttons: ease 1 = Again, 2 = Hard, 3 = Good, 4 = Easy.
 Review-log types:    0 = learning, 1 = review, 2 = relearning, 3 = cram/filtered.
+Card types:          0 = new, 1 = learning, 2 = review, 3 = relearning.
+
+A "new word learned" on a study day is a card answered for the first time that
+day that also finished its learning steps that day (graduated to review). The
+lock counts these, and the dashboard's goal, streak and charts count the same.
 """
 from __future__ import annotations
 
@@ -73,17 +78,32 @@ def anki_day(ts_ms: int, rollover: int) -> dt.date:
     return dt.datetime.fromtimestamp(ts_ms / 1000 - rollover * 3600).date()
 
 
-def progress_since(db, ids: list[int], since_ms: int, min_answer_ms: int = 0) -> int:
-    """Distinct cards of the deck answered Good/Easy since `since_ms`.
+def day_start_ms(ts_ms: int, rollover: int) -> int:
+    """When the study day containing `ts_ms` began, in epoch ms."""
+    start = dt.datetime.combine(anki_day(ts_ms, rollover), dt.time()) + dt.timedelta(hours=rollover)
+    return int(start.timestamp() * 1000)
 
-    Reads the review log rather than counting button presses, so an undo in
-    Anki takes the word back off the tally."""
+
+def new_learned(db, ids: list[int], since_ms: int, min_answer_ms: int = 0) -> int:
+    """New words learned since `since_ms`: cards of the deck answered for the first
+    time at or after it that have since left learning (graduated to review).
+
+    The answer that graduated a card is its last learning-type answer; it must
+    have taken at least `min_answer_ms`. Reads the review log and the cards'
+    current state rather than counting button presses, so an undo in Anki takes
+    the word back off the tally."""
     if not ids:
         return 0
     rows = db.all(
-        "select count(distinct r.cid) from revlog r join cards c on c.id = r.cid "
-        "where r.id >= ? and r.ease >= 3 and r.type in (0,1,2,3) and r.time >= ? "
-        "and (c.did in %s or c.odid in %s)" % (_in(ids), _in(ids)),
+        "select count(*) from revlog r join ("
+        "  select l.cid, max(l.id) as grad from revlog l join cards c on c.id = l.cid"
+        "  where l.id >= ? and l.type = 0 and l.ease between 1 and 4"
+        "  and c.type in (2, 3) and (c.did in %s or c.odid in %s)"
+        "  and not exists (select 1 from revlog p where p.cid = l.cid and p.id < ?"
+        "                  and p.type in (0,1,2,3) and p.ease between 1 and 4)"
+        "  group by l.cid"
+        ") g on r.id = g.grad where r.time >= ?" % (_in(ids), _in(ids)),
+        int(since_ms),
         int(since_ms),
         int(min_answer_ms),
     )
@@ -95,6 +115,7 @@ def build(db, cfg: dict, rollover: int = 4, crt: int | None = None, now: float |
     now = now or time.time()
     now_ms = int(now * 1000)
     goal = int(cfg.get("goal", 20))
+    min_answer_ms = int(float(cfg.get("min_answer_seconds", 0) or 0) * 1000)
     internal_days = int(cfg.get("internalized_days", 21))
     gap_ms = int(cfg.get("session_gap_minutes", 15)) * 60000
     lock_days = set(cfg.get("lock_days", range(7)))
@@ -154,25 +175,45 @@ def build(db, cfg: dict, rollover: int = 4, crt: int | None = None, now: float |
     days: dict = {}
     for rid, cid, ease, ms, typ in revlog:
         pc = per_card.setdefault(cid, {"n": 0, "pass": 0, "again": 0, "ms": 0, "last": 0,
-                                       "rev_n": 0, "rev_pass": 0})
+                                       "rev_n": 0, "rev_pass": 0,
+                                       # the first run of learning answers, while the card was new
+                                       "first": rid, "from_new": typ == 0, "learning": typ == 0,
+                                       "left": False, "learn_last": None, "learn_ms": 0})
         pc["n"] += 1
         pc["pass"] += ease > 1
         pc["again"] += ease == 1
         pc["ms"] += ms
         pc["last"] = rid
+        if pc["learning"]:
+            if typ == 0:
+                pc["learn_last"], pc["learn_ms"] = rid, ms
+            elif typ in (1, 2):                 # a review or a lapse: it had graduated
+                pc["learning"], pc["left"] = False, True
         if typ == 1:
             pc["rev_n"] += 1
             pc["rev_pass"] += ease > 1
         d = anki_day(rid, rollover)
-        day = days.setdefault(d, {"e": [0, 0, 0, 0], "passed": set(), "ms": 0,
+        day = days.setdefault(d, {"e": [0, 0, 0, 0], "new": 0, "seen": 0, "ms": 0,
                                   "rev_n": 0, "rev_pass": 0})
         day["e"][ease - 1] += 1
         day["ms"] += ms
-        if ease >= 3:
-            day["passed"].add(cid)
         if typ == 1:
             day["rev_n"] += 1
             day["rev_pass"] += ease > 1
+
+    # ---- new words: first seen and graduated on the same study day -------
+    learned_at: dict = {}                       # cid -> id of the answer that graduated it
+    for cid, pc in per_card.items():
+        if not pc["from_new"]:
+            continue
+        first_day = anki_day(pc["first"], rollover)
+        days[first_day]["seen"] += 1
+        card = cards.get(cid)
+        graduated = pc["left"] or (card is not None and card["type"] in (2, 3))
+        if (graduated and pc["learn_last"] and pc["learn_ms"] >= min_answer_ms
+                and anki_day(pc["learn_last"], rollover) == first_day):
+            days[first_day]["new"] += 1
+            learned_at[cid] = pc["learn_last"]
 
     today = anki_day(now_ms, rollover)
 
@@ -185,14 +226,15 @@ def build(db, cfg: dict, rollover: int = 4, crt: int | None = None, now: float |
             daily.append({
                 "d": d.isoformat(),
                 "e": day["e"] if day else [0, 0, 0, 0],
-                "passed": len(day["passed"]) if day else 0,
+                "new": day["new"] if day else 0,
+                "seen": day["seen"] if day else 0,
                 "min": round(day["ms"] / 60000, 1) if day else 0,
             })
             d += dt.timedelta(days=1)
 
     # ---- streaks: consecutive lock days on which the goal was met --------
     def met(d: dt.date) -> bool:
-        return d in days and len(days[d]["passed"]) >= goal
+        return d in days and days[d]["new"] >= goal
 
     def counts(d: dt.date) -> bool:
         return d.weekday() in lock_days
@@ -258,7 +300,7 @@ def build(db, cfg: dict, rollover: int = 4, crt: int | None = None, now: float |
     for rid, cid, ease, ms, typ in revlog:
         if cur is None or rid - cur["end"] > gap_ms:
             cur = {"start": rid - min(ms, 60000), "end": rid, "n": 0, "cids": set(),
-                   "passed": set(), "again": 0, "ok": 0, "ms": 0}
+                   "new": 0, "again": 0, "ok": 0, "ms": 0}
             sessions.append(cur)
         cur["end"] = rid
         cur["n"] += 1
@@ -266,8 +308,7 @@ def build(db, cfg: dict, rollover: int = 4, crt: int | None = None, now: float |
         cur["ok"] += ease > 1
         cur["again"] += ease == 1
         cur["ms"] += ms
-        if ease >= 3:
-            cur["passed"].add(cid)
+        cur["new"] += learned_at.get(cid) == rid      # a new word counts in the session it graduated in
     locks = locks or []
     sess_out = []
     for s in sessions:
@@ -282,7 +323,7 @@ def build(db, cfg: dict, rollover: int = 4, crt: int | None = None, now: float |
         sess_out.append({
             "start": s["start"], "end": s["end"],
             "min": round((s["end"] - s["start"]) / 60000, 1),
-            "n": s["n"], "words": len(s["cids"]), "passed": len(s["passed"]),
+            "n": s["n"], "words": len(s["cids"]), "new": s["new"],
             "again": s["again"], "acc": round(s["ok"] / s["n"], 3),
             "sec": round(s["ms"] / s["n"] / 1000, 1), "lock": lock,
         })
@@ -296,7 +337,7 @@ def build(db, cfg: dict, rollover: int = 4, crt: int | None = None, now: float |
             "min": round(sum(r["min"] for r in rows) / k, 1),
             "n": round(sum(r["n"] for r in rows) / k, 1),
             "words": round(sum(r["words"] for r in rows) / k, 1),
-            "passed": round(sum(r["passed"] for r in rows) / k, 1),
+            "new": round(sum(r["new"] for r in rows) / k, 1),
             "acc": round(sum(r["acc"] * r["n"] for r in rows) / max(1, sum(r["n"] for r in rows)), 3),
             "sec": round(sum(r["sec"] * r["n"] for r in rows) / max(1, sum(r["n"] for r in rows)), 1),
         }
@@ -343,7 +384,8 @@ def build(db, cfg: dict, rollover: int = 4, crt: int | None = None, now: float |
         "internalized": sum(1 for w in words if w["internalized"]),
         "categories": cats,
         "today": {
-            "passed": len(today_row["passed"]) if today_row else 0,
+            "new": today_row["new"] if today_row else 0,
+            "seen": today_row["seen"] if today_row else 0,
             "reviews": sum(today_row["e"]) if today_row else 0,
             "min": round(today_row["ms"] / 60000, 1) if today_row else 0,
         },

@@ -1,10 +1,20 @@
 # Anki Aniki
 
 A commitment device for Anki. Every day at the lock time, every monitor goes
-black and only Anki and foobar2000 stay usable until a set number of words in
-the deck have been marked **Good** or **Easy**. An Anki add-on adds a dashboard
-with stats, session history and reinforcement quizzes, and a notepad that
-opens beside the lock.
+black and only Anki and foobar2000 stay usable until the day's quota of **new
+words** has been learned: 10 a day is a light pace, 20 a steady one, 30 an
+intensive one. An Anki add-on adds a dashboard with stats, session history and
+reinforcement quizzes, a notepad that opens beside the lock, and colours the
+two answer buttons to grade with.
+
+## Grading: Again and Good
+
+Grade every card with two buttons: **Again** when the word, its reading or the
+sentence did not come, **Good** when it did. Hard and Easy are for rare,
+deliberate use; pressed out of habit they muddy the scheduler's picture of what
+you know. In the reviewer, Again is red and Good is blue; Hard and Easy stay
+plain (`addon/buttons.py`). Keyboard: **1** Again, **3** Good (Space also
+answers Good).
 
 ## Commands
 
@@ -36,11 +46,25 @@ Ctrl + Alt + Del, so this always works.
 
 ## How the lock decides
 
-- It counts **distinct words** of the deck answered Good or Easy **after the
-  lock engaged**. The count is read from Anki's review log, so an undo takes a
-  word back off.
+- It counts **new words learned today**: cards of the deck seen for the first
+  time this study day (Anki's day, which turns over at 4 AM) that have also
+  finished their learning steps today. With steps of `1m 10m` that is a Good
+  at the 1-minute step and another at the 10-minute step; Again starts the
+  steps over. A card seen but left part-way through its steps counts on no
+  day. The count comes from Anki's review log and the cards' state, so an
+  undo takes a word back off.
+- Words learned **before the lock time count**. If Anki is open and the day's
+  goal is already met when the lock is due, the screen stays as it is, there is
+  no countdown, and the day is recorded as *goal already met*. If Anki is
+  closed then, the lock engages, starts Anki and opens as soon as the add-on
+  reports in.
+- Anki's own **New cards/day** for the deck (deck options) must be at least
+  the goal: Anki will not introduce more new cards than that. Settings warns
+  when it is lower.
 - It also opens when the deck has **nothing left to study today**, so it can
   never ask for more cards than Anki will give you.
+- A rehearsal (`aniki.py test`) counts only from the moment it engaged, so it
+  can be run on a day whose goal is already met.
 - It opens with a recorded *fault* if the deck does not exist, or if the add-on
   stays silent for five minutes while Anki is open.
 - The goal and deck are frozen when the lock engages; changing settings
@@ -53,7 +77,7 @@ Ctrl + Alt + Del, so this always works.
   they have no window.
 - The dashboard is put away for the duration and comes back afterwards. It is
   for after the day's words; during a lock the *Aniki* link in Anki's top bar
-  shows the count instead (`Aniki 7 / 20`).
+  shows the count of new words learned instead (`Aniki 7 / 20`).
 - A banner at the top of every monitor counts down to the lock five minutes
   ahead, and again for the whole last minute. It is the warden's own window,
   not a Windows notification, so notification settings do not affect it.
@@ -90,12 +114,12 @@ Tools → **Anki Aniki dashboard** → Settings in Anki, or edit
 
 | Key | Default | Meaning |
 |---|---|---|
-| `goal` | `20` | Words to mark Good/Easy |
+| `goal` | `20` | New words to learn each day (10 light, 20 steady, 30 intensive) |
 | `lock_time` | `"18:00"` | Local time on this computer |
 | `lock_days` | all | `0` = Monday … `6` = Sunday |
 | `deck` | `"Kaishi 1.5k"` | Sub-decks included |
 | `allowed_apps` | `anki.exe`, `foobar2000.exe` | Executables that stay usable; the first is Anki |
-| `min_answer_seconds` | `0` | Faster answers don't count (anti-speedrun) |
+| `min_answer_seconds` | `0` | A word whose final learning answer was faster doesn't count (anti-speedrun) |
 | `warn_minutes` | `5` | Countdown banner this long before the lock, plus one for the last minute; `0` turns both off |
 | `hatch_hotkey`, `hatch_phrase` | see above | The emergency hatch |
 | `mixer_hotkey` | `"ctrl+alt+m"` | Opens the volume mixer during a lock; `""` turns it off |
@@ -124,11 +148,12 @@ warden/             the process that owns the screen (system Python, tkinter + c
   keyhook.py        keyboard hook
   backdrop.py       the black windows; loads widgets/
 addon/              the Anki add-on (copied to Anki2/addons21/anki_aniki)
-  bridge.py         reports lock progress to the warden
-  stats.py          all dashboard numbers, from Anki's review log
+  bridge.py         reports lock progress (and, between locks, today's new words) to the warden
+  buttons.py        Again red, Good blue in the reviewer
+  stats.py          all dashboard numbers, and what counts as a new word learned, from Anki's review log
   dashboard.py      the dashboard window; web/ holds its page
   notepad.py        the notepad window (web/notepad.*); notepad.txt holds its text
-tests/              test_stats.py, dry_run_lock.py, preview.py
+tests/              test_stats.py, test_new_words.py, dry_run_lock.py, preview.py
 ```
 
 ## Testing
@@ -136,6 +161,7 @@ tests/              test_stats.py, dry_run_lock.py, preview.py
 | Test | Touches the screen? | What it covers |
 |---|---|---|
 | `python tests/test_stats.py <copy of collection.anki2>` | no | The stats engine against real data |
+| `python tests/test_new_words.py` | no | What counts as a new word learned, case by case, lock and dashboard alike |
 | `python tests/preview.py <stats.json> <out.html> [tab]` | no | The dashboard in an ordinary browser |
 | `python tests/dry_run_lock.py` (set `ANIKI_DATA_DIR` to a scratch folder) | no | Lock logic: completed, deck finished, timeout, faults |
 | `python tests/rehearse_lock.py <scratch folder>` | **yes, ~30 s** | The real lock, started from the background like the warden does, with Character Map and Paint standing in for Anki and foobar2000: stacking, focus, minimizing, the dashboard rule, shortcuts, hatch |

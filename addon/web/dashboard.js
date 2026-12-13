@@ -15,6 +15,7 @@
   let S = null;            // stats
   let CFG = null;          // config
   let WARDEN = null;
+  let DECK_LIMIT = null;   // Anki's own New cards/day for the deck
   const ui = {
     tab: "overview", range: 90, wordCat: "all", wordSort: "mastery", wordDir: -1, wordQ: "",
     quiz: null, quizSetup: { pool: "internalized", mode: "w2m", len: 10 }, saved: "",
@@ -25,8 +26,8 @@
                   ["mature", "Mature", "--mature"], ["suspended", "Suspended", "--suspended"]];
   const STAGE_LABEL = Object.fromEntries(STAGES.map((s) => [s[0], s[1]]));
   const STAGE_VAR = Object.fromEntries(STAGES.map((s) => [s[0], s[2]]));
-  const LOCK_LABEL = { completed: "Lock · completed", exhausted: "Lock · deck finished", escaped: "Lock · hatch used",
-                       active: "Lock · active", fault: "Lock · fault", abandoned: "Lock · abandoned" };
+  const LOCK_LABEL = { completed: "Lock · completed", early: "Lock · goal met before", exhausted: "Lock · deck finished",
+                       escaped: "Lock · hatch used", active: "Lock · active", fault: "Lock · fault", abandoned: "Lock · abandoned" };
 
   // ---------------------------------------------------------------- tooltip
   function showTip(evt, title, rows) {
@@ -148,7 +149,7 @@
       return days.map((d) => {
         const dd = dayDate(d.d);
         return { label: fmtDay(dd), title: fmtDayLong(dd), v: d.e,
-                 extra: [["Words passed", d.passed + " / " + S.goal], ["Time", fmtMin(d.min)]] };
+                 extra: [["New words learned", d.new + " / " + S.goal], ["New cards seen", d.seen], ["Time", fmtMin(d.min)]] };
       });
     }
     const out = [];
@@ -156,15 +157,16 @@
       const wk = days.slice(i, i + 7), e = [0, 0, 0, 0];
       wk.forEach((d) => d.e.forEach((v, k) => { e[k] += v; }));
       out.push({ label: fmtDay(dayDate(wk[0].d)), title: "Week of " + fmtDayLong(dayDate(wk[0].d)), v: e,
-                 extra: [["Days goal met", wk.filter((d) => d.passed >= S.goal).length + " / " + wk.length],
+                 extra: [["Days goal met", wk.filter((d) => d.new >= S.goal).length + " / " + wk.length],
+                         ["New words learned", sum(wk.map((d) => d.new))],
                          ["Time", fmtMin(sum(wk.map((d) => d.min)))]] });
     }
     return out;
   }
 
   function viewOverview() {
-    const t = S.today, goal = S.goal, done = Math.min(t.passed, goal);
-    const last30 = S.daily.slice(-30), hit = last30.filter((d) => d.passed >= goal).length;
+    const t = S.today, goal = S.goal, done = Math.min(t.new, goal);
+    const last30 = S.daily.slice(-30), hit = last30.filter((d) => d.new >= goal).length;
     const r30 = S.retention.d30, rAll = S.retention.all;
     const total = S.total_cards, cats = S.categories;
     const seg = STAGES.filter((s) => cats[s[0]] > 0).map((s) => {
@@ -175,14 +177,14 @@
     const lock = WARDEN && WARDEN.lock && WARDEN.lock.active;
     return (
       (lock ? '<div class="banner"><b>Lock active.</b> ' + esc(WARDEN.lock.done || 0) + " of " + esc(WARDEN.lock.goal) +
-        " words marked Good or Easy since " + fmtTime(WARDEN.lock.started) + ".</div>" : "") +
+        " new words learned " + (WARDEN.lock.kind === "test" ? "since " + fmtTime(WARDEN.lock.started) : "today") + ".</div>" : "") +
       (WARDEN && !WARDEN.running ? '<div class="banner"><b>The warden is not running</b>, so the lock will not engage. Start it with <code>python aniki.py start</code> in the project folder.</div>' : "") +
       '<div class="grid tiles">' +
       '<div class="card tile hero"><div class="label">Words studied</div><div class="value">' + num(S.studied) +
         " <small>/ " + num(total) + '</small></div><div class="note">' + num(S.internalized) + " internalized (interval ≥ " + S.internalized_days + " days)</div></div>" +
-      '<div class="card tile"><div class="label">Today — Good or Easy</div><div class="value">' + t.passed + " <small>/ " + goal + "</small></div>" +
-        '<div class="meter' + (t.passed >= goal ? " done" : "") + '"><i style="width:' + (done / goal * 100) + '%"></i></div>' +
-        '<div class="note">' + (t.passed >= goal ? "✓ Goal met" : (goal - t.passed) + " to go") + " · " + t.reviews + " answers, " + fmtMin(t.min) + "</div></div>" +
+      '<div class="card tile"><div class="label">New words learned today</div><div class="value">' + t.new + " <small>/ " + goal + "</small></div>" +
+        '<div class="meter' + (t.new >= goal ? " done" : "") + '"><i style="width:' + (done / goal * 100) + '%"></i></div>' +
+        '<div class="note">' + (t.new >= goal ? "✓ Goal met" : (goal - t.new) + " to go") + " · " + t.seen + " new seen · " + t.reviews + " answers, " + fmtMin(t.min) + "</div></div>" +
       '<div class="card tile"><div class="label">Goal streak</div><div class="value">' + S.streak.current + " <small>day" + (S.streak.current === 1 ? "" : "s") + "</small></div>" +
         '<div class="note">Best ' + S.streak.best + " · goal met on " + hit + " of the last " + last30.length + " days</div></div>" +
       '<div class="card tile"><div class="label">Retention, last 30 days</div><div class="value">' + pct(r30.rate) + "</div>" +
@@ -199,7 +201,7 @@
           '<button aria-pressed="' + (ui.range === r[0]) + '" data-r="' + r[0] + '">' + r[1] + "</button>").join("") + "</div></div>" +
         '<div id="daily"></div>' + legend(RATINGS) + "</div>" +
       '<div class="grid two">' +
-      '<div class="card"><h2>Words passed per day</h2><p class="sub">Distinct words marked Good or Easy, last 30 days, against the goal of ' + goal + '</p><div id="passed"></div></div>' +
+      '<div class="card"><h2>New words learned per day</h2><p class="sub">First seen and through every learning step on the same day, last 30 days, against the goal of ' + goal + '</p><div id="learned"></div></div>' +
       '<div class="card"><h2>Reviews coming due</h2><p class="sub">Next 14 days; today includes anything overdue</p><div id="forecast"></div></div>' +
       "</div>"
     );
@@ -207,10 +209,11 @@
 
   function afterOverview() {
     columns($("#daily"), dailyRows(ui.range), RATINGS, { height: 220, label: "Answers per day" });
-    columns($("#passed"), S.daily.slice(-30).map((d) => {
+    columns($("#learned"), S.daily.slice(-30).map((d) => {
       const dd = dayDate(d.d);
-      return { label: fmtDay(dd), title: fmtDayLong(dd), v: [d.passed], extra: [["Goal", d.passed >= S.goal ? "met" : "missed"]] };
-    }), [["Words passed", "--good"]], { height: 180, goal: S.goal, goalLabel: "goal " + S.goal, label: "Words passed per day" });
+      return { label: fmtDay(dd), title: fmtDayLong(dd), v: [d.new],
+               extra: [["New cards seen", d.seen], ["Goal", d.new >= S.goal ? "met" : "missed"]] };
+    }), [["New words learned", "--good"]], { height: 180, goal: S.goal, goalLabel: "goal " + S.goal, label: "New words learned per day" });
     const start = new Date();
     columns($("#forecast"), S.forecast.map((n, i) => {
       const d = new Date(start.getTime() + i * 86400000);
@@ -303,23 +306,24 @@
       '<div class="grid tiles">' +
       tile("Average session", a.min, "min", "all-time " + all.min + " min") +
       tile("Answers per session", a.n, "", "all-time " + all.n) +
-      tile("Words passed per session", a.passed, "", "of " + a.words + " seen · all-time " + all.passed) +
+      tile("New words per session", a.new, "", "of " + a.words + " words seen · all-time " + all.new) +
       tile("Accuracy", pct(a.acc), "", "not Again · all-time " + pct(all.acc)) +
       tile("Time per answer", a.sec, "s", "all-time " + all.sec + " s") +
       "</div>" +
       '<div class="card"><h2>Session length</h2><p class="sub">Minutes, most recent ' + Math.min(40, S.sessions.length) + ' sessions · averages above cover the last ' + a.count + '</p><div id="sesschart"></div></div>' +
       '<div class="card"><h2>Session history</h2><p class="sub">A session ends after ' + CFG.session_gap_minutes + " minutes without an answer · " + num(all.count) + " sessions in total</p>" +
       '<div class="scroll"><table><thead><tr><th>Date</th><th>Started</th><th class="num">Length</th><th class="num">Answers</th><th class="num">Words</th>' +
-      '<th class="num">Passed</th><th class="num">Again</th><th class="num">Accuracy</th><th class="num">Per answer</th><th></th></tr></thead><tbody>' +
+      '<th class="num">New learned</th><th class="num">Again</th><th class="num">Accuracy</th><th class="num">Per answer</th><th></th></tr></thead><tbody>' +
       S.sessions.map((s) => "<tr><td>" + fmtDayLong(new Date(s.start)) + "</td><td>" + fmtTime(s.start) + '</td><td class="num">' + fmtMin(s.min) +
-        '</td><td class="num">' + s.n + '</td><td class="num">' + s.words + '</td><td class="num">' + s.passed + '</td><td class="num">' + s.again +
+        '</td><td class="num">' + s.n + '</td><td class="num">' + s.words + '</td><td class="num">' + s.new + '</td><td class="num">' + s.again +
         '</td><td class="num">' + pct(s.acc) + '</td><td class="num">' + s.sec + " s</td><td>" + (s.lock ? '<span class="badge">' + (LOCK_LABEL[s.lock] || s.lock) + "</span>" : "") + "</td></tr>").join("") +
       "</tbody></table></div></div>" +
       '<div class="card"><h2>Lock history</h2><p class="sub">Every time the screen lock engaged, and how it ended</p>' +
       (locks.length ? '<table><thead><tr><th>Date</th><th>Engaged</th><th class="num">Held for</th><th class="num">Words</th><th>Ended by</th><th class="num">Other apps pushed away</th></tr></thead><tbody>' +
         locks.map((l) => "<tr><td>" + fmtDayLong(new Date(l.started)) + "</td><td>" + fmtTime(l.started) + '</td><td class="num">' +
           (l.ended ? fmtMin((l.ended - l.started) / 60000) : "–") + '</td><td class="num">' + l.done + " / " + l.goal + "</td><td>" +
-          esc(({ completed: "Goal reached", exhausted: "Deck finished for the day", escaped: "Emergency hatch", fault: "Fault — released",
+          esc(({ completed: "Goal reached", early: "Goal already met — screen left open", exhausted: "Deck finished for the day",
+            escaped: "Emergency hatch", fault: "Fault — released",
             abandoned: "Abandoned — computer went off", skipped: "Skipped — installed after lock time" })[l.outcome] || "Still active") +
           '</td><td class="num">' + l.strays + "</td></tr>").join("") + "</tbody></table>"
         : '<div class="empty">The lock has not engaged yet.</div>') + "</div>"
@@ -331,7 +335,7 @@
     if (!host) return;
     columns(host, S.sessions.slice(0, 40).reverse().map((s) => ({
       label: fmtDay(new Date(s.start)), title: fmtDayLong(new Date(s.start)) + ", " + fmtTime(s.start), v: [s.min],
-      extra: [["Answers", s.n], ["Words passed", s.passed], ["Accuracy", pct(s.acc)]],
+      extra: [["Answers", s.n], ["New words learned", s.new], ["Accuracy", pct(s.acc)]],
     })), [["Minutes", "--accent"]], { height: 180, label: "Session length" });
   }
 
@@ -500,12 +504,20 @@
     const c = CFG, dn = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
     const pad = c.notepad || { open_on_lock: true, monitor: 2 };
     const row = (label, help, control) => "<label>" + label + '</label><div>' + control + (help ? '<div class="help">' + help + "</div>" : "") + "</div>";
+    const short = DECK_LIMIT != null && DECK_LIMIT < c.goal;
+    const goalHelp = "A new word counts once it is first seen and taken through every learning step on the same day " +
+      "(with steps of 1m 10m: Good at each). 10 a day is a light pace, 20 a steady one, 30 an intensive one. " +
+      "Words learned before the lock count too; if the goal is already met when it is due, the screen stays open." +
+      '</div><div class="help' + (short ? " warn" : "") + '">' + (DECK_LIMIT == null ? "" :
+        "Anki gives this deck " + DECK_LIMIT + " new cards a day (deck options → New cards/day)" +
+        (short ? ", fewer than this goal: raise it to at least " + c.goal + ", or on most days the lock will only open once every due card is done."
+               : "."));
     return '<div class="card"><h2>Lock</h2><p class="sub">Changes apply within a minute; no restart needed. ' +
       (WARDEN && WARDEN.running ? "The warden is running." : "The warden is <b>not</b> running.") + "</p>" +
       '<div class="form" id="form">' +
       row("Lock enabled", "", '<input type="checkbox" id="f_enabled"' + (c.enabled ? " checked" : "") + ">") +
       row("Deck", "Sub-decks are included.", '<input type="text" id="f_deck" value="' + esc(c.deck) + '" style="width:260px">') +
-      row("Words to unlock", "Distinct words answered Good or Easy after the lock engages.", '<input type="number" id="f_goal" min="1" max="500" value="' + c.goal + '" style="width:90px">') +
+      row("New words per day", goalHelp, '<input type="number" id="f_goal" min="1" max="500" value="' + c.goal + '" style="width:90px">') +
       row("Lock time", "Local time on this computer.", '<input type="time" id="f_time" value="' + esc(c.lock_time) + '">') +
       row("Days", "", '<div class="chips days" id="f_days">' + dn.map((d, i) => '<button type="button" aria-pressed="' + c.lock_days.includes(i) + '" data-d="' + i + '">' + d + "</button>").join("") + "</div>") +
       row("Warning before lock", "Minutes of notice; 0 turns it off.", '<input type="number" id="f_warn" min="0" max="120" value="' + c.warn_minutes + '" style="width:90px">') +
@@ -573,7 +585,7 @@
   function load(keepQuiz) {
     call("load", null, (res) => {
       if (!res) return;
-      S = res.stats; CFG = res.config; WARDEN = res.warden;
+      S = res.stats; CFG = res.config; WARDEN = res.warden; DECK_LIMIT = res.deck_new_limit == null ? null : res.deck_new_limit;
       root.dataset.theme = res.theme === "light" ? "light" : "dark";
       document.body.style.background = res.theme === "light" ? "#f9f9f7" : "#0d0d0d";
       if (!keepQuiz) ui.quiz = null;

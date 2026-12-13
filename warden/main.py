@@ -28,6 +28,7 @@ MAIN = os.path.abspath(__file__)
 RESUME_WITHIN_MS = 12 * 3600 * 1000     # an interrupted lock is picked up again within this
 MAX_CHILD_CRASHES = 5                   # within two minutes, then give up for the day
 WARN_SHOW_S = 20                        # how long the early warning stays on screen
+TODAY_FRESH_MS = 30_000                 # the add-on reports today's new words every 10 s while Anki is open
 TEST_REQUEST_PATH = os.path.join(common.DATA_DIR, "test_request.json")
 
 
@@ -43,18 +44,33 @@ def log(message: str) -> None:
         pass
 
 
-def new_row(kind: str, cfg: dict, outcome: str | None = None) -> int:
+def new_row(kind: str, cfg: dict, outcome: str | None = None, done: int = 0) -> int:
     con = common.open_db()
     try:
         with con:
             now = common.now_ms()
             cur = con.execute(
-                "insert into locks (day, kind, started, ended, goal, deck, outcome) values (?,?,?,?,?,?,?)",
+                "insert into locks (day, kind, started, ended, goal, deck, done, outcome) values (?,?,?,?,?,?,?,?)",
                 (dt.date.today().isoformat(), kind, now, now if outcome else None,
-                 int(cfg["goal"]), cfg["deck"], outcome))
+                 int(cfg["goal"]), cfg["deck"], int(done), outcome))
             return int(cur.lastrowid)
     finally:
         con.close()
+
+
+def learned_today(cfg: dict) -> int | None:
+    """Today's new words in the configured deck, as the add-on last reported them;
+    None unless Anki is open, idle and reporting on this deck and this study day."""
+    status = common.read_json(common.STATUS_PATH) or {}
+    today = status.get("today") or {}
+    now = common.now_ms()
+    if not status.get("idle") or now - int(status.get("heartbeat") or 0) > TODAY_FRESH_MS:
+        return None
+    if today.get("deck") != cfg["deck"]:
+        return None
+    if not int(today.get("day_start") or 0) <= now < int(today.get("day_end") or 0):
+        return None
+    return int(today.get("new") or 0)
 
 
 def get_row(row_id: int) -> dict | None:
@@ -230,12 +246,23 @@ def step(cfg: dict, warned: set) -> float:
         return 5
     hh, mm = common.parse_hhmm(cfg["lock_time"])
     lock_at = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+    learned = learned_today(cfg)
+    met = learned is not None and learned >= cfg["goal"]
     if now >= lock_at:
+        if met:
+            # the day's new words are already in: nothing for the lock to ask
+            row_id = new_row("scheduled", cfg, outcome="early", done=learned)
+            log("lock time reached with today's goal already met in Anki (%d/%d new words); "
+                "lock %d not engaged" % (learned, cfg["goal"], row_id))
+            return 5
         row_id = new_row("scheduled", cfg)
         log("lock time reached; engaging lock %d" % row_id)
         hold(row_id)
         return 1
 
+    pause = max(0.5, min(5.0, (lock_at - now).total_seconds()))
+    if met:
+        return pause                        # no countdown for a lock that will not engage
     minutes_left = (lock_at - now).total_seconds() / 60
     due = [t for t in {int(cfg["warn_minutes"]), 1} if 0 < t and minutes_left <= t and (day, t) not in warned]
     if due and cfg["warn_minutes"] > 0:
@@ -245,10 +272,14 @@ def step(cfg: dict, warned: set) -> float:
         seconds_left = (lock_at - now).total_seconds()
         # the early warning shows for a while; the last-minute one stays until the lock
         stay = seconds_left if minutes_left <= 1 else WARN_SHOW_S
-        spawn("--warn", "%.0f" % lock_at.timestamp(), "%.0f" % stay,
-              "%d words of %s open it again. Save your work." % (cfg["goal"], cfg["deck"]))
+        if learned:
+            detail = "%d more new words of %s open it again (%d of %d learned today). Save your work." % (
+                cfg["goal"] - learned, cfg["deck"], learned, cfg["goal"])
+        else:
+            detail = "%d new words of %s open it again. Save your work." % (cfg["goal"], cfg["deck"])
+        spawn("--warn", "%.0f" % lock_at.timestamp(), "%.0f" % stay, detail)
         log("warned: lock in %d:%02d" % divmod(int(seconds_left), 60))
-    return max(0.5, min(5.0, (lock_at - now).total_seconds()))
+    return pause
 
 
 def rehearse_if_asked() -> None:

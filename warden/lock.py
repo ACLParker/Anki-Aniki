@@ -15,7 +15,8 @@ How the lock holds
     an allowed program: a video left playing elsewhere can be muted from it.
 
 How it lets go
-  * goal reached, or nothing left to study in the deck today
+  * the day's new words learned (the add-on counts them; see addon/stats.py),
+    or nothing left to study in the deck today
   * the emergency hatch (hotkey, then type the phrase)
   * a fault: the deck doesn't exist, or the add-on never answers
   * this process dying: the hook and the windows die with it
@@ -116,7 +117,7 @@ class LockSession:
 
         self.hook = self._start_hook()
         self._publish(active=True)
-        self.log("lock %s engaged (goal %d, deck %r, %d monitors, hook %s)" % (
+        self.log("lock %s engaged (goal %d new words, deck %r, %d monitors, hook %s)" % (
             self.row["id"], self.goal, self.deck, len(self.backdrop.hwnds),
             "ok" if self.hook.ok else "FAILED"))
         try:
