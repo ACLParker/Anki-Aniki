@@ -1,10 +1,11 @@
 """Again in red, Good in blue, in the reviewer's answer bar.
 
-Grade with two buttons: Again when the word, its reading or the sentence did
-not come, Good when it did. Hard and Easy are for rare, deliberate use, and
-pressing them out of habit muddies the scheduler's picture of what you know.
-They stay where they are, plain; only the two buttons meant for everyday use
-are coloured, so the eye goes to them first.
+Grade with two buttons: Good when the word came from the word alone, Again
+when it needed the sentence or did not come (cues.py has the routine). Hard
+and Easy are for rare, deliberate use, and pressing them out of habit muddies
+the scheduler's picture of what you know. They stay where they are, plain;
+only the two buttons meant for everyday use are coloured, so the eye goes to
+them first.
 
 Anki draws each answer button as <button data-ease="N"> (1 Again, 2 Hard,
 3 Good, 4 Easy) inside #middle of the bar under the card, so plain CSS added

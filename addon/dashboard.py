@@ -1,6 +1,7 @@
 """The dashboard window: an Anki web view fed by stats.py."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -31,7 +32,53 @@ def _rows(sql: str) -> list[dict]:
         return []
 
 
-def payload() -> dict:
+# The stats are the slow part. They are kept until something they are read from changes:
+# Anki's collection (answers, card states, notes, decks), aniki.db (locks, quizzes, recall
+# times), the settings, or the study day. Opening the window or coming back to it then
+# costs a few cheap queries, not a rebuild.
+_cache: dict = {"sig": None, "stats": None}
+
+
+def _signature(col, cfg: dict) -> str:
+    rev = col.db.first("select max(id), count(*) from revlog") or (0, 0)
+    parts = [
+        col.db.scalar("select mod from col"), rev[0], rev[1],
+        col.db.scalar("select max(mod) from cards"), col.db.scalar("select max(mod) from notes"),
+        json.dumps(cfg, sort_keys=True),
+        stats.anki_day(common.now_ms(), int(col.get_config("rollover", 4) or 4)).isoformat(),
+    ]
+    try:
+        st = os.stat(common.DB_PATH)
+        parts += [st.st_mtime_ns, st.st_size]
+    except OSError:
+        parts.append(None)
+    return hashlib.sha1(json.dumps(parts, default=str).encode()).hexdigest()[:16]
+
+
+def _stats(col, cfg: dict, sig: str, force: bool) -> dict:
+    if force or _cache["sig"] != sig or _cache["stats"] is None:
+        _cache["stats"] = stats.build(
+            col.db, cfg,
+            rollover=int(col.get_config("rollover", 4) or 4),
+            crt=int(col.db.scalar("select crt from col") or 0),
+            locks=_rows("select * from locks order by started desc limit 500"),
+            quiz_rows=_rows("select quiz_id, cid, mode, correct, ms from quiz_answers"),
+            # all of it: the answers-per-day chart draws the median for every day there is one
+            recall_rows=_rows("select revlog_id, ms, peeked from recall"),
+        )
+        _cache["sig"] = sig
+    return _cache["stats"]
+
+
+def clear_cache() -> None:
+    _cache["sig"] = _cache["stats"] = None
+
+
+def payload(arg: dict | None = None) -> dict:
+    """What the page needs. `arg.have` is the stats version the page already shows: when it
+    is still current the stats are left out ("same") and the page keeps what it has.
+    `arg.force` rebuilds them regardless (the Refresh button)."""
+    arg = arg or {}
     cfg = common.load_config()
     col = mw.col
     theme = "dark" if theme_manager.night_mode else "light"
@@ -46,16 +93,16 @@ def payload() -> dict:
     }
     if col is None:
         return {"stats": {"deck": cfg["deck"], "deck_found": False, "goal": cfg["goal"]},
-                "config": cfg, "theme": theme, "warden": warden, "deck_new_limit": None}
-    data = stats.build(
-        col.db, cfg,
-        rollover=int(col.get_config("rollover", 4) or 4),
-        crt=int(col.db.scalar("select crt from col") or 0),
-        locks=_rows("select * from locks order by started desc limit 500"),
-        quiz_rows=_rows("select quiz_id, cid, mode, correct, ms from quiz_answers"),
-    )
-    return {"stats": data, "config": cfg, "theme": theme, "warden": warden,
-            "deck_new_limit": deck_new_limit(col, cfg["deck"])}
+                "config": cfg, "theme": theme, "warden": warden, "deck_new_limit": None, "version": None}
+    out = {"config": cfg, "theme": theme, "warden": warden,
+           "deck_new_limit": deck_new_limit(col, cfg["deck"])}
+    force = bool(arg.get("force"))
+    sig = _signature(col, cfg)
+    if not force and arg.get("have") and arg["have"] == sig and _cache["sig"] == sig:
+        out.update(same=True, version=sig)
+        return out
+    out.update(stats=_stats(col, cfg, sig, force), version=sig)
+    return out
 
 
 def deck_new_limit(col, deck: str) -> int | None:
@@ -148,7 +195,7 @@ class Dashboard(QDialog):
             _, name, raw = cmd.split(":", 2)
             arg = json.loads(raw) if raw else None
             if name == "load":
-                return payload()
+                return payload(arg if isinstance(arg, dict) else None)
             if name == "save_config" and isinstance(arg, dict):
                 return {"ok": True, "config": common.save_config(arg)}
             if name == "quiz_save" and isinstance(arg, dict):
@@ -204,6 +251,7 @@ def open_dashboard(*_args) -> None:
 
 def _close(*_args) -> None:
     global _dialog
+    clear_cache()           # the next profile has its own collection
     if _dialog is not None:
         _dialog.close()
         _dialog = None

@@ -4,17 +4,41 @@ A commitment device for Anki. Every day at the lock time, every monitor goes
 black and only Anki and foobar2000 stay usable until the day's quota of **new
 words** has been learned: 10 a day is a light pace, 20 a steady one, 30 an
 intensive one. An Anki add-on adds a dashboard with stats, session history and
-reinforcement quizzes, a notepad that opens beside the lock, and colours the
-two answer buttons to grade with.
+reinforcement quizzes, a notepad that opens beside the lock, and marks in the
+reviewer for the study routine below.
 
-## Grading: Again and Good
+## Studying a card
 
-Grade every card with two buttons: **Again** when the word, its reading or the
-sentence did not come, **Good** when it did. Hard and Easy are for rare,
-deliberate use; pressed out of habit they muddy the scheduler's picture of what
-you know. In the reviewer, Again is red and Good is blue; Hard and Easy stay
-plain (`addon/buttons.py`). Keyboard: **1** Again, **3** Good (Space also
-answers Good).
+- **The first time you see a new card**: read the sentence aloud, understand
+  it, and connect the word to it. A new card (never answered, or reset to new)
+  carries a light-blue **新しい** at the top right of the review screen.
+- **Later learning steps and reviews**: look at the word only. Saying it aloud
+  is fine. If nothing comes within about 5 seconds, show the answer. The
+  sentence is taken off the question so it can't do the remembering; **C**
+  brings it back if you need it (and then the grade is Again). After Show
+  Answer, the seconds you took sit dim at the bottom right, followed by
+  *· with sentence* if you pressed C.
+
+Grade every card with two buttons: **Good** when the word came from the word
+alone, **Again** when it needed the sentence or did not come. Hard and Easy are
+for rare, deliberate use; pressed out of habit they muddy the scheduler's
+picture of what you know. In the reviewer, Again is red and Good is blue; Hard
+and Easy stay plain. Keyboard: **1** Again, **3** Good (Space also answers
+Good). The marks come from `addon/cues.py`, the colours from
+`addon/buttons.py`.
+
+The sentence is the note's **Sentence** field, found where it appears on the
+question. Nothing is written to the note or its template. A template that shows
+the field through a filter (`{{furigana:Sentence}}`, say) changes its text, so
+it can't be found and stays visible. S, the obvious key, is Anki's own *Study*
+shortcut, hence C.
+
+Every timed answer is logged with its time to Show Answer and whether C was
+pressed. The dashboard's Sessions tab shows it as **Time to recall**: medians
+for reviews and learning steps over the last 7 days, the share over 5 seconds,
+how often the sentence was needed, and the median per day for the last 30
+days. The log is matched against Anki's review log, so an answer you undo drops
+out. Anki's own answer time is unchanged.
 
 ## Commands
 
@@ -150,10 +174,11 @@ warden/             the process that owns the screen (system Python, tkinter + c
 addon/              the Anki add-on (copied to Anki2/addons21/anki_aniki)
   bridge.py         reports lock progress (and, between locks, today's new words) to the warden
   buttons.py        Again red, Good blue in the reviewer
+  cues.py           新しい on a new card; on later ones, the sentence hidden (C), the seconds to Show Answer, logged
   stats.py          all dashboard numbers, and what counts as a new word learned, from Anki's review log
   dashboard.py      the dashboard window; web/ holds its page
   notepad.py        the notepad window (web/notepad.*); notepad.txt holds its text
-tests/              test_stats.py, test_new_words.py, dry_run_lock.py, preview.py
+tests/              test_stats.py, test_new_words.py, test_cues.py, dry_run_lock.py, preview.py
 ```
 
 ## Testing
@@ -162,6 +187,7 @@ tests/              test_stats.py, test_new_words.py, dry_run_lock.py, preview.p
 |---|---|---|
 | `python tests/test_stats.py <copy of collection.anki2>` | no | The stats engine against real data |
 | `python tests/test_new_words.py` | no | What counts as a new word learned, case by case, lock and dashboard alike |
+| `python tests/test_cues.py` | no | The reviewer's routine: which cards carry 新しい, lose their sentence, are timed and logged; C; the dashboard's time-to-recall summary |
 | `python tests/preview.py <stats.json> <out.html> [tab]` | no | The dashboard in an ordinary browser |
 | `python tests/dry_run_lock.py` (set `ANIKI_DATA_DIR` to a scratch folder) | no | Lock logic: completed, deck finished, timeout, faults |
 | `python tests/rehearse_lock.py <scratch folder>` | **yes, ~30 s** | The real lock, started from the background like the warden does, with Character Map and Paint standing in for Anki and foobar2000: stacking, focus, minimizing, the dashboard rule, shortcuts, hatch |
@@ -177,7 +203,7 @@ variables: `ANKI_SINGLE_INSTANCE_KEY=anything` (lets a second Anki run),
 `ANIKI_SELFTEST_OUT=<folder for results.json>`.
 
 Data lives in `%APPDATA%\AnkiAniki`: `config.json`, `aniki.db` (lock history,
-quiz answers), `warden.log`, `apps.json` (where the allowed programs were last
+quiz answers, recall times), `warden.log`, `apps.json` (where the allowed programs were last
 seen, so a lock can start them), `notepad.txt`. Nothing here writes to your
 Anki collection.
 

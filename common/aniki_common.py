@@ -9,7 +9,7 @@ Everything both sides need to agree on lives in %APPDATA%\\AnkiAniki:
   status.json   add-on -> warden : "N of goal done, deck exhausted or not";
                                    with no lock on, "N new words learned today"
   notepad.txt   what is written in the add-on's notepad
-  aniki.db      lock history and quiz results
+  aniki.db      lock history, quiz results and recall times (see addon/cues.py)
 """
 from __future__ import annotations
 
@@ -186,7 +186,7 @@ def sanitize_config(cfg: dict) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# aniki.db : lock history + quiz results (never touches Anki's own collection)
+# aniki.db : lock history, quiz results, recall times (never touches Anki's own collection)
 # ---------------------------------------------------------------------------
 
 SCHEMA = """
@@ -213,6 +213,12 @@ create table if not exists quiz_answers (
     ms        integer not null
 );
 create index if not exists quiz_cid on quiz_answers(cid);
+create table if not exists recall (
+    revlog_id integer primary key,   -- Anki's review-log entry for the answer (its epoch ms)
+    cid       integer not null,
+    ms        integer not null,      -- question drawn -> first Show Answer
+    peeked    integer not null default 0   -- the hidden sentence was shown (C) before the answer
+);
 """
 
 

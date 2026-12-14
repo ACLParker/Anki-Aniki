@@ -18,8 +18,12 @@
   let DECK_LIMIT = null;   // Anki's own New cards/day for the deck
   const ui = {
     tab: "overview", range: 90, wordCat: "all", wordSort: "mastery", wordDir: -1, wordQ: "",
+    wordPage: 0, wordPer: 50,
+    drill: null,             // the day (or week) whose words are open under a chart: {src, key, days, title}
     quiz: null, quizSetup: { pool: "internalized", mode: "w2m", len: 10 }, saved: "",
+    scroll: {},              // each tab's scroll position, kept across tab switches
   };
+  let WORD = new Map();      // cid -> word, rebuilt with the stats
 
   const RATINGS = [["Again", "--again"], ["Hard", "--hard"], ["Good", "--good"], ["Easy", "--easy"]];
   const STAGES = [["new", "New", "--new"], ["learning", "Learning", "--learning"], ["young", "Young", "--young"],
@@ -30,10 +34,10 @@
                        escaped: "Lock · hatch used", active: "Lock · active", fault: "Lock · fault", abandoned: "Lock · abandoned" };
 
   // ---------------------------------------------------------------- tooltip
-  function showTip(evt, title, rows) {
+  function showTip(evt, title, rows, note) {
     tip.innerHTML = '<div class="t">' + esc(title) + "</div>" + rows.map((r) =>
       '<div class="r"><span>' + (r[2] ? '<i style="background:var(' + r[2] + ')"></i>' : "") + esc(r[0]) +
-      "</span><b>" + esc(r[1]) + "</b></div>").join("");
+      "</span><b>" + esc(r[1]) + "</b></div>").join("") + (note ? '<div class="n">' + esc(note) + "</div>" : "");
     tip.style.display = "block";
     const w = tip.offsetWidth, h = tip.offsetHeight;
     let x = evt.clientX + 14, y = evt.clientY + 14;
@@ -63,6 +67,8 @@
   });
   document.addEventListener("scroll", hidePeek, true);
 
+  const secs = (v) => (v == null ? "–" : v.toFixed(1) + " s");
+
   // ----------------------------------------------------------------- dates
   const dayDate = (iso) => new Date(iso + "T12:00:00");
   const fmtDay = (d) => d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
@@ -83,11 +89,15 @@
   }
 
   /* rows: [{label, title, v: [..per series..], extra: [[name, value], ...]}]
-     series: [[name, cssVar], ...] stacked bottom-up in the order given            */
+     series: [[name, cssVar], ...] stacked bottom-up in the order given
+     opts.line: {v: [..one per row, null for none..], name, fmt, unit} drawn over the bars on its
+       own scale, labelled on the right-hand axis
+     opts.onPick(i): a click on a bar; opts.picked: the index shown as picked                    */
   function columns(host, rows, series, opts) {
     opts = opts || {};
+    const L = opts.line;
     const W = Math.max(280, host.clientWidth), H = opts.height || 200;
-    const pl = 36, pr = 6, pt = 10, pb = 22, iw = W - pl - pr, ih = H - pt - pb;
+    const pl = 36, pr = L ? 44 : 6, pt = 10, pb = 22, iw = W - pl - pr, ih = H - pt - pb;
     const scale = niceScale(Math.max(1, opts.goal || 0, ...rows.map((r) => sum(r.v))));
     const y = (v) => pt + ih - (v / scale.top) * ih;
     const slot = iw / Math.max(1, rows.length);
@@ -117,51 +127,212 @@
       if (r.label && (i % every === 0)) {
         g += '<text x="' + cx + '" y="' + (H - 6) + '" text-anchor="middle">' + esc(r.label) + "</text>";
       }
-      g += '<rect class="band" data-i="' + i + '" x="' + (pl + slot * i) + '" y="' + pt + '" width="' + slot + '" height="' + ih + '"/>';
     });
     if (opts.goal) {
       g += '<line class="goal" x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y(opts.goal) + '" y2="' + y(opts.goal) + '"/>' +
         '<text x="' + (W - pr) + '" y="' + (y(opts.goal) - 5) + '" text-anchor="end">' + esc(opts.goalLabel || "goal") + "</text>";
     }
+    // the overlaid line: its ticks sit on the bars' gridlines, so the right axis reads across them
+    let ly = null;
+    if (L) {
+      const ticks = Math.max(1, Math.round(scale.top / scale.step));
+      const lmax = Math.max(0.1, ...L.v.filter((v) => v != null));
+      const raw = lmax / ticks, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+      const lstep = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw - 1e-9);
+      const ltop = lstep * ticks;
+      ly = (v) => pt + ih - (v / ltop) * ih;
+      for (let t = 0; t <= ticks; t++) {
+        g += '<text class="axis2" x="' + (W - pr + 8) + '" y="' + (y(t * scale.step) + 4) + '">' + num(+(t * lstep).toFixed(2)) + (L.unit || "") + "</text>";
+      }
+      const lx = (i) => pl + slot * i + slot / 2, has = (i) => i >= 0 && i < rows.length && L.v[i] != null;
+      let d = "";
+      L.v.forEach((v, i) => { if (has(i)) d += (has(i - 1) ? "L" : "M") + lx(i) + "," + ly(v); });
+      g += '<path class="halo" d="' + d + '"/><path class="line2" d="' + d + '"/>';
+      L.v.forEach((v, i) => {
+        if (has(i) && !has(i - 1) && !has(i + 1)) g += '<circle class="pt2" cx="' + lx(i) + '" cy="' + ly(v) + '" r="4"/>';
+      });
+      g += '<circle class="pt2" id="cp" r="4" visibility="hidden"/>';
+    }
+    if (opts.onPick) {
+      // drawn again on top, so the picked band shows over the bars
+      rows.forEach((r, i) => {
+        if (i === opts.picked) g += '<rect class="picked" x="' + (pl + slot * i) + '" y="' + pt + '" width="' + slot + '" height="' + ih + '"/>';
+      });
+    }
     host.innerHTML = '<svg viewBox="0 0 ' + W + " " + H + '" height="' + H + '" role="img" aria-label="' + esc(opts.label || "chart") + '">' + g + "</svg>";
+    // the hit areas last, above everything
+    const svg = host.querySelector("svg");
+    rows.forEach((r, i) => {
+      const b = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+      b.setAttribute("class", "band" + (opts.onPick ? " pick" : ""));
+      b.dataset.i = i;
+      b.setAttribute("x", pl + slot * i); b.setAttribute("y", pt); b.setAttribute("width", slot); b.setAttribute("height", ih);
+      svg.appendChild(b);
+    });
+    const dot = host.querySelector("#cp");
     host.querySelectorAll(".band").forEach((b) => {
       b.addEventListener("mousemove", (e) => {
-        const r = rows[+b.dataset.i];
+        const i = +b.dataset.i, r = rows[i];
         const lines = series.length > 1
           ? series.map((s, k) => [s[0], num(r.v[k]), s[1]]).reverse()
           : [[series[0][0], num(r.v[0]), series[0][1]]];
-        showTip(e, r.title || r.label, lines.concat(r.extra || []));
+        if (L) {
+          const v = L.v[i];
+          lines.push([L.name, v == null ? "–" : (L.fmt || num)(v), "--ink"]);
+          if (v != null) { dot.setAttribute("cx", pl + slot * i + slot / 2); dot.setAttribute("cy", ly(v)); dot.setAttribute("visibility", "visible"); }
+          else dot.setAttribute("visibility", "hidden");
+        }
+        showTip(e, r.title || r.label, lines.concat(r.extra || []), opts.onPick ? (i === opts.picked ? "Click to close the words" : "Click to see the words") : "");
       });
-      b.addEventListener("mouseleave", hideTip);
+      b.addEventListener("mouseleave", () => { hideTip(); if (dot) dot.setAttribute("visibility", "hidden"); });
+      if (opts.onPick) b.addEventListener("click", () => { hideTip(); opts.onPick(+b.dataset.i); });
     });
   }
 
-  function legend(items) {
+  /* One series over time. rows: [{label, title, v: number|null, extra: [[name, value], ...]}];
+     a null v is a day with nothing to show, and the line breaks there.
+     opts: name (the series, for the tooltip), fmt (value -> text), unit (axis), ref + refLabel
+     (a reference line), height, label (for screen readers).                                    */
+  function line(host, rows, opts) {
+    opts = opts || {};
+    const fmt = opts.fmt || num;
+    const W = Math.max(280, host.clientWidth), H = opts.height || 180;
+    const pl = 36, pr = 6, pt = 10, pb = 22, iw = W - pl - pr, ih = H - pt - pb;
+    const scale = niceScale(Math.max(1, opts.ref || 0, ...rows.map((r) => r.v || 0)));
+    const y = (v) => pt + ih - (v / scale.top) * ih;
+    const slot = iw / Math.max(1, rows.length);
+    const x = (i) => pl + slot * i + slot / 2;
+    const has = (i) => i >= 0 && i < rows.length && rows[i].v != null;
+    let g = "";
+    for (let t = 0; t <= scale.top + 1e-9; t += scale.step) {
+      g += '<line class="' + (t === 0 ? "baseline" : "gridline") + '" x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y(t) + '" y2="' + y(t) + '"/>' +
+        '<text x="' + (pl - 8) + '" y="' + (y(t) + 4) + '" text-anchor="end">' + num(t) + (opts.unit || "") + "</text>";
+    }
+    if (opts.ref) {
+      g += '<line class="goal" x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y(opts.ref) + '" y2="' + y(opts.ref) + '"/>' +
+        '<text x="' + (W - pr) + '" y="' + (y(opts.ref) - 5) + '" text-anchor="end">' + esc(opts.refLabel || "") + "</text>";
+    }
+    let d = "", last = -1;
+    rows.forEach((r, i) => {
+      if (!has(i)) return;
+      d += (has(i - 1) ? "L" : "M") + x(i) + "," + y(r.v);
+      last = i;
+    });
+    g += '<path class="line" d="' + d + '"/>';
+    // a marker where there is no line to see (a day on its own), and on the latest day, which is labelled
+    rows.forEach((r, i) => {
+      if (has(i) && ((!has(i - 1) && !has(i + 1)) || i === last)) g += '<circle class="pt" cx="' + x(i) + '" cy="' + y(r.v) + '" r="4"/>';
+    });
+    if (last >= 0) {
+      // above the point, unless that would sit on the reference line's label (drawn above that line)
+      const ly = y(rows[last].v), clash = opts.ref && Math.abs(ly - y(opts.ref)) < 16;
+      g += '<text class="end" x="' + (x(last) - 8) + '" y="' + (clash ? ly + 20 : ly - 10) +
+        '" text-anchor="end">' + esc(fmt(rows[last].v)) + "</text>";
+    }
+    const every = Math.max(1, Math.ceil(rows.length / Math.max(2, Math.floor(iw / 70))));
+    rows.forEach((r, i) => {
+      if (r.label && i % every === 0) g += '<text x="' + x(i) + '" y="' + (H - 6) + '" text-anchor="middle">' + esc(r.label) + "</text>";
+    });
+    g += '<line class="cross" id="lx" x1="0" x2="0" y1="' + pt + '" y2="' + (pt + ih) + '" visibility="hidden"/>' +
+      '<circle class="pt" id="lp" r="4" visibility="hidden"/>';
+    rows.forEach((r, i) => {
+      g += '<rect class="band" data-i="' + i + '" x="' + (pl + slot * i) + '" y="' + pt + '" width="' + slot + '" height="' + ih + '"/>';
+    });
+    host.innerHTML = '<svg viewBox="0 0 ' + W + " " + H + '" height="' + H + '" role="img" aria-label="' + esc(opts.label || "chart") + '">' + g + "</svg>";
+    const cross = host.querySelector("#lx"), dot = host.querySelector("#lp");
+    host.querySelectorAll(".band").forEach((b) => {
+      b.addEventListener("mousemove", (e) => {
+        const i = +b.dataset.i, r = rows[i];
+        cross.setAttribute("x1", x(i)); cross.setAttribute("x2", x(i)); cross.setAttribute("visibility", "visible");
+        if (has(i)) { dot.setAttribute("cx", x(i)); dot.setAttribute("cy", y(r.v)); dot.setAttribute("visibility", "visible"); }
+        else dot.setAttribute("visibility", "hidden");
+        showTip(e, r.title || r.label, [[opts.name || "", has(i) ? fmt(r.v) : "–", "--accent"]].concat(r.extra || []));
+      });
+      b.addEventListener("mouseleave", () => { hideTip(); cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); });
+    });
+  }
+
+  function legend(items, extra) {
     return '<div class="legend">' + items.map((it) =>
-      '<span><i style="background:var(' + it[1] + ')"></i>' + esc(it[0]) + (it[2] != null ? " <b>" + esc(it[2]) + "</b>" : "") + "</span>").join("") + "</div>";
+      '<span><i style="background:var(' + it[1] + ')"></i>' + esc(it[0]) + (it[2] != null ? " <b>" + esc(it[2]) + "</b>" : "") + "</span>").join("") +
+      (extra || "") + "</div>";
   }
 
   // --------------------------------------------------------------- overview
+  const dayWords = (iso) => (S.day_words && S.day_words[iso]) || { learned: [], seen: [], lapsed: [] };
+  const recallOf = (iso, weekly) => {
+    const R = S.recall || {};
+    return ((weekly ? R.by_week : R.by_day) || {})[iso] || null;
+  };
+
+  /* The answers-per-day bars: a bar a day up to 120 days, past that a bar a week. Weeks are
+     counted back from today (the latest bar is the last 7 days), as stats.py groups the recall
+     medians. Each row keeps its days, for the drill-down.                                      */
   function dailyRows(range) {
     let days = S.daily;
     if (range && days.length > range) days = days.slice(-range);
     if (days.length <= 120) {
       return days.map((d) => {
-        const dd = dayDate(d.d);
-        return { label: fmtDay(dd), title: fmtDayLong(dd), v: d.e,
-                 extra: [["New words learned", d.new + " / " + S.goal], ["New cards seen", d.seen], ["Time", fmtMin(d.min)]] };
+        const dd = dayDate(d.d), rt = recallOf(d.d, false);
+        return { label: fmtDay(dd), title: fmtDayLong(dd), v: d.e, key: d.d, days: [d.d], rt: rt,
+                 extra: [["New words learned", d.new + " / " + S.goal], ["New cards seen", d.seen],
+                         ["Lapsed", dayWords(d.d).lapsed.length], ["Time", fmtMin(d.min)]] };
       });
     }
     const out = [];
-    for (let i = 0; i < days.length; i += 7) {
-      const wk = days.slice(i, i + 7), e = [0, 0, 0, 0];
+    for (let end = days.length; end > 0; end -= 7) {
+      const wk = days.slice(Math.max(0, end - 7), end), e = [0, 0, 0, 0], last = wk[wk.length - 1].d;
       wk.forEach((d) => d.e.forEach((v, k) => { e[k] += v; }));
-      out.push({ label: fmtDay(dayDate(wk[0].d)), title: "Week of " + fmtDayLong(dayDate(wk[0].d)), v: e,
-                 extra: [["Days goal met", wk.filter((d) => d.new >= S.goal).length + " / " + wk.length],
-                         ["New words learned", sum(wk.map((d) => d.new))],
-                         ["Time", fmtMin(sum(wk.map((d) => d.min)))]] });
+      out.unshift({ label: fmtDay(dayDate(wk[0].d)), title: "Week of " + fmtDayLong(dayDate(wk[0].d)), v: e,
+                    key: last, days: wk.map((d) => d.d), rt: recallOf(last, true),
+                    extra: [["Days goal met", wk.filter((d) => d.new >= S.goal).length + " / " + wk.length],
+                            ["New words learned", sum(wk.map((d) => d.new))],
+                            ["Lapsed", sum(wk.map((d) => dayWords(d.d).lapsed.length))],
+                            ["Time", fmtMin(sum(wk.map((d) => d.min)))]] });
     }
     return out;
+  }
+
+  // ------------------------------------------------- drill-down: a day's words
+  const DRILL_GROUPS = {
+    learned: ["New words learned", "First seen and through every learning step that day"],
+    seen: ["New, not yet learned", "First seen that day, but not through every learning step that day"],
+    lapsed: ["Lapsed", "Reviews graded Again: words that had been learned and were forgotten"],
+  };
+
+  function pickDay(src, row) {
+    const D = ui.drill;
+    ui.drill = D && D.src === src && D.key === row.key ? null
+      : { src: src, key: row.key, days: row.days, title: row.title, scroll: true };
+    render();
+  }
+
+  function drillCard(src) {
+    const D = ui.drill;
+    if (!D || D.src !== src) return "";
+    const groups = src === "daily" ? ["learned", "seen", "lapsed"] : ["learned", "seen"];
+    const lists = {};
+    groups.forEach((k) => {
+      const seen = new Set();
+      lists[k] = [];
+      D.days.forEach((iso) => dayWords(iso)[k].forEach((cid) => {
+        const w = WORD.get(cid);
+        if (w && !seen.has(cid)) { seen.add(cid); lists[k].push(w); }
+      }));
+    });
+    const table = (list, k) => (!list.length ? '<div class="empty">None.</div>'
+      : '<div class="drill-list"><table class="fixed">' + cols(["30%", "", "100px", "66px"]) +
+        '<thead><tr><th>Word</th><th>Meaning</th><th>Stage now</th><th class="num">Lapses</th></tr></thead><tbody>' +
+        list.map((w) => '<tr><td class="word">' + wordCell(w) + '</td><td class="meaning">' + esc(w.meaning) +
+          '</td><td><span class="dot" style="background:var(' + STAGE_VAR[w.cat] + ')"></span>' + STAGE_LABEL[w.cat] +
+          '</td><td class="num">' + (k !== "lapsed" && w.lapses ? '<span class="badge" title="Has lapsed since">' + w.lapses + "</span>" : w.lapses) +
+          "</td></tr>").join("") + "</tbody></table></div>");
+    const summary = groups.map((k) => lists[k].length + " " + DRILL_GROUPS[k][0].toLowerCase()).join(" · ");
+    return '<div class="card drill" id="drill"><div class="card-head"><div><h2>' + esc(D.title) + "</h2>" +
+      '<p class="sub">' + esc(summary) + "</p></div>" +
+      '<button class="ghost" id="drillx" title="Close">Close</button></div>' +
+      '<div class="grid drill-grid">' + groups.map((k) => '<div><h3>' + DRILL_GROUPS[k][0] + " <small>" + lists[k].length + "</small></h3>" +
+        '<p class="sub">' + DRILL_GROUPS[k][1] + "</p>" + table(lists[k], k) + "</div>").join("") + "</div></div>";
   }
 
   function viewOverview() {
@@ -175,6 +346,7 @@
       return '<div class="' + (dark ? "dark-label" : "") + '" style="flex:' + cats[s[0]] + ' 1 0;background:var(' + s[2] + ')" data-stage="' + s[0] + '">' + label + "</div>";
     }).join("");
     const lock = WARDEN && WARDEN.lock && WARDEN.lock.active;
+    const shown = ui.range ? Math.min(ui.range, S.daily.length) : S.daily.length;
     return (
       (lock ? '<div class="banner"><b>Lock active.</b> ' + esc(WARDEN.lock.done || 0) + " of " + esc(WARDEN.lock.goal) +
         " new words learned " + (WARDEN.lock.kind === "test" ? "since " + fmtTime(WARDEN.lock.started) : "today") + ".</div>" : "") +
@@ -196,24 +368,38 @@
         '<div class="seg" id="seg">' + seg + "</div>" +
         legend(STAGES.filter((s) => cats[s[0]] > 0).map((s) => [s[1], s[2], num(cats[s[0]]) + " · " + (cats[s[0]] / total * 100).toFixed(1) + "%"])) + "</div>" +
       '<div class="card"><div class="card-head"><div><h2>Answers per day</h2><p class="sub">By button pressed' +
-        (ui.range && S.daily.length > ui.range && ui.range > 120 || (!ui.range && S.daily.length > 120) ? ", grouped by week" : "") + "</p></div>" +
+        (shown > 120 ? ", grouped by week" : "") + ", with the median time to recall over them (right-hand axis) · click a bar for its words</p></div>" +
         '<div class="chips" id="range">' + [[30, "30 days"], [90, "90 days"], [365, "1 year"], [0, "All"]].map((r) =>
           '<button aria-pressed="' + (ui.range === r[0]) + '" data-r="' + r[0] + '">' + r[1] + "</button>").join("") + "</div></div>" +
-        '<div id="daily"></div>' + legend(RATINGS) + "</div>" +
+        '<div id="daily"></div>' + legend(RATINGS, '<span><i class="swatch-line"></i>Median time to recall, seconds (right-hand axis)</span>') + "</div>" +
+      drillCard("daily") +
       '<div class="grid two">' +
-      '<div class="card"><h2>New words learned per day</h2><p class="sub">First seen and through every learning step on the same day, last 30 days, against the goal of ' + goal + '</p><div id="learned"></div></div>' +
+      '<div class="card"><h2>New words learned per day</h2><p class="sub">First seen and through every learning step on the same day, last 30 days, against the goal of ' + goal + ' · click a bar for its words</p><div id="learned"></div></div>' +
       '<div class="card"><h2>Reviews coming due</h2><p class="sub">Next 14 days; today includes anything overdue</p><div id="forecast"></div></div>' +
-      "</div>"
+      "</div>" +
+      drillCard("learned")
     );
   }
 
   function afterOverview() {
-    columns($("#daily"), dailyRows(ui.range), RATINGS, { height: 220, label: "Answers per day" });
-    columns($("#learned"), S.daily.slice(-30).map((d) => {
+    const D = ui.drill;
+    const daily = dailyRows(ui.range);
+    columns($("#daily"), daily, RATINGS, {
+      height: 220, label: "Answers per day",
+      line: { v: daily.map((r) => (r.rt ? r.rt.median : null)), name: "Median time to recall", fmt: secs, unit: " s" },
+      onPick: (i) => pickDay("daily", daily[i]),
+      picked: D && D.src === "daily" ? daily.findIndex((r) => r.key === D.key) : -1,
+    });
+    const learned = S.daily.slice(-30).map((d) => {
       const dd = dayDate(d.d);
-      return { label: fmtDay(dd), title: fmtDayLong(dd), v: [d.new],
+      return { label: fmtDay(dd), title: fmtDayLong(dd), v: [d.new], key: d.d, days: [d.d],
                extra: [["New cards seen", d.seen], ["Goal", d.new >= S.goal ? "met" : "missed"]] };
-    }), [["New words learned", "--good"]], { height: 180, goal: S.goal, goalLabel: "goal " + S.goal, label: "New words learned per day" });
+    });
+    columns($("#learned"), learned, [["New words learned", "--good"]], {
+      height: 180, goal: S.goal, goalLabel: "goal " + S.goal, label: "New words learned per day",
+      onPick: (i) => pickDay("learned", learned[i]),
+      picked: D && D.src === "learned" ? learned.findIndex((r) => r.key === D.key) : -1,
+    });
     const start = new Date();
     columns($("#forecast"), S.forecast.map((n, i) => {
       const d = new Date(start.getTime() + i * 86400000);
@@ -230,6 +416,11 @@
       });
       el.addEventListener("mouseleave", hideTip);
     });
+    const drill = $("#drill");
+    if (drill) {
+      $("#drillx").addEventListener("click", () => { ui.drill = null; render(); });
+      if (D.scroll) { D.scroll = false; drill.scrollIntoView({ block: "nearest", behavior: "smooth" }); }
+    }
   }
 
   // ------------------------------------------------------------------ words
@@ -249,49 +440,87 @@
   const WORD_COLS = [["word", "Word"], ["meaning", "Meaning"], ["cat", "Stage"], ["mastery", "Mastery"], ["pass", "Pass", 1],
                      ["n", "Answers", 1], ["lapses", "Lapses", 1], ["ivl", "Interval", 1], ["sec", "Avg time", 1], ["last", "Last seen", 1]];
 
-  function wordRows() {
+  function wordList() {
     const q = ui.wordQ.trim().toLowerCase();
-    let list = S.words.filter((w) => (ui.wordCat === "all" || w.cat === ui.wordCat) &&
+    const list = S.words.filter((w) => (ui.wordCat === "all" || w.cat === ui.wordCat) &&
       (!q || (w.word + " " + w.reading + " " + w.meaning).toLowerCase().includes(q)));
     const k = ui.wordSort, dir = ui.wordDir;
-    list = list.slice().sort((a, b) => (typeof a[k] === "string" ? a[k].localeCompare(b[k], "ja") : a[k] - b[k]) * dir);
-    if (!list.length) return '<tr><td colspan="10" class="empty">No words match.</td></tr>';
-    return list.map((w) => '<tr><td class="word">' + wordCell(w) + '</td><td class="meaning">' + esc(w.meaning) +
-      '</td><td><span class="dot" style="background:var(' + STAGE_VAR[w.cat] + ')"></span>' + STAGE_LABEL[w.cat] + "</td><td>" + mastery(w) +
-      '</td><td class="num">' + pct(w.pass) + '</td><td class="num">' + w.n + '</td><td class="num">' + w.lapses +
-      '</td><td class="num">' + (w.ivl ? ivl(w.ivl) : "–") + '</td><td class="num">' + w.sec + ' s</td><td class="num">' + ago(w.last) + "</td></tr>").join("");
+    return list.sort((a, b) => (typeof a[k] === "string" ? a[k].localeCompare(b[k], "ja") : a[k] - b[k]) * dir);
+  }
+
+  // one page of the word table, and the pager under it
+  function wordPage() {
+    const list = wordList(), per = ui.wordPer, pages = Math.max(1, Math.ceil(list.length / per));
+    ui.wordPage = Math.max(0, Math.min(ui.wordPage, pages - 1));
+    const from = ui.wordPage * per, page = list.slice(from, from + per);
+    const rows = !page.length ? '<tr><td colspan="10" class="empty">No words match.</td></tr>'
+      : page.map((w) => '<tr><td class="word">' + wordCell(w) + '</td><td class="meaning">' + esc(w.meaning) +
+        '</td><td><span class="dot" style="background:var(' + STAGE_VAR[w.cat] + ')"></span>' + STAGE_LABEL[w.cat] + "</td><td>" + mastery(w) +
+        '</td><td class="num">' + pct(w.pass) + '</td><td class="num">' + w.n + '</td><td class="num">' + w.lapses +
+        '</td><td class="num">' + (w.ivl ? ivl(w.ivl) : "–") + '</td><td class="num">' + w.sec + ' s</td><td class="num">' + ago(w.last) + "</td></tr>").join("");
+    const at = ui.wordPage, btn = (p, label, off) => '<button class="ghost" data-p="' + p + '"' + (off ? " disabled" : "") + ">" + label + "</button>";
+    const pager = (list.length ? "<span>" + num(from + 1) + "–" + num(from + page.length) + " of " + num(list.length) + "</span>" : "<span>0 words</span>") +
+      '<span class="pages">' + btn(0, "« First", at === 0) + btn(at - 1, "‹ Previous", at === 0) +
+      "<span>Page " + num(at + 1) + " of " + num(pages) + "</span>" +
+      btn(at + 1, "Next ›", at >= pages - 1) + btn(pages - 1, "Last »", at >= pages - 1) + "</span>" +
+      '<select id="wper" aria-label="Words per page">' + [25, 50, 100].map((n) => '<option value="' + n + '"' + (n === per ? " selected" : "") + ">" + n + " per page</option>").join("") + "</select>";
+    return { rows: rows, pager: pager };
+  }
+
+  function drawWordPage() {
+    const r = wordPage();
+    $("#wbody").innerHTML = r.rows;
+    $("#wpager").innerHTML = r.pager;
   }
 
   function viewWords() {
     const ranked = S.words.filter((w) => w.n >= 3 && w.cat !== "suspended");
     const cats = ["all"].concat(STAGES.map((s) => s[0]).filter((k) => S.words.some((w) => w.cat === k)));
+    const r = wordPage();
     return (
       '<div class="grid two">' +
       '<div class="card"><h2>Strongest words</h2><p class="sub">Highest mastery — pass rate, interval, speed, minus lapses</p>' + shortTable(ranked.slice(0, 10)) + "</div>" +
       '<div class="card"><h2>Weakest words</h2><p class="sub">Lowest mastery among words answered at least three times</p>' + shortTable(ranked.slice(-10).reverse()) + "</div>" +
       "</div>" +
-      '<div class="card"><h2>Every word you have studied</h2><p class="sub">' + num(S.words.length) + ' words · click a column to sort</p>' +
+      '<div class="card" id="wcard"><h2>Every word you have studied</h2><p class="sub">' + num(S.words.length) + ' words · search, filter or click a column to sort</p>' +
       '<div class="toolbar"><input type="search" id="wq" placeholder="Search word, reading or meaning" value="' + esc(ui.wordQ) + '" style="width:280px">' +
       '<div class="chips" id="wcat">' + cats.map((c) => '<button aria-pressed="' + (ui.wordCat === c) + '" data-c="' + c + '">' + (c === "all" ? "All" : STAGE_LABEL[c]) + "</button>").join("") + "</div></div>" +
-      '<div class="scroll"><table class="fixed">' + cols(["19%", "", "104px", "112px", "62px", "82px", "72px", "84px", "86px", "122px"]) +
+      '<div class="hscroll"><table class="fixed">' + cols(["19%", "", "104px", "112px", "62px", "82px", "72px", "84px", "86px", "122px"]) +
       '<thead><tr id="whead">' + WORD_COLS.map((c) =>
         '<th class="sortable' + (c[2] ? " num" : "") + '" data-k="' + c[0] + '">' + c[1] + (ui.wordSort === c[0] ? (ui.wordDir < 0 ? " ↓" : " ↑") : "") + "</th>").join("") +
-      '</tr></thead><tbody id="wbody">' + wordRows() + "</tbody></table></div></div>"
+      '</tr></thead><tbody id="wbody">' + r.rows + '</tbody></table></div><div class="pager" id="wpager">' + r.pager + "</div></div>"
     );
   }
 
   function afterWords() {
-    $("#wq").addEventListener("input", (e) => { ui.wordQ = e.target.value; $("#wbody").innerHTML = wordRows(); });
+    $("#wq").addEventListener("input", (e) => { ui.wordQ = e.target.value; ui.wordPage = 0; drawWordPage(); });
     $("#wcat").addEventListener("click", (e) => {
       const b = e.target.closest("button");
-      if (b) { ui.wordCat = b.dataset.c; render(); }
+      if (b) { ui.wordCat = b.dataset.c; ui.wordPage = 0; render(); }
     });
     $("#whead").addEventListener("click", (e) => {
       const th = e.target.closest("th");
       if (!th) return;
       if (ui.wordSort === th.dataset.k) ui.wordDir = -ui.wordDir;
       else { ui.wordSort = th.dataset.k; ui.wordDir = ["word", "meaning", "cat"].includes(th.dataset.k) ? 1 : -1; }
+      ui.wordPage = 0;
       render();
+    });
+    const pager = $("#wpager");
+    pager.addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-p]");
+      if (!b || b.disabled) return;
+      ui.wordPage = +b.dataset.p;
+      drawWordPage();
+      const card = $("#wcard");
+      if (card.getBoundingClientRect().top < 0) card.scrollIntoView({ block: "start" });
+    });
+    pager.addEventListener("change", (e) => {
+      if (e.target.id !== "wper") return;
+      const first = ui.wordPage * ui.wordPer;           // keep the first word on screen in view
+      ui.wordPer = +e.target.value;
+      ui.wordPage = Math.floor(first / ui.wordPer);
+      drawWordPage();
     });
   }
 
@@ -309,7 +538,7 @@
       tile("New words per session", a.new, "", "of " + a.words + " words seen · all-time " + all.new) +
       tile("Accuracy", pct(a.acc), "", "not Again · all-time " + pct(all.acc)) +
       tile("Time per answer", a.sec, "s", "all-time " + all.sec + " s") +
-      "</div>" +
+      "</div>" + recallCard() +
       '<div class="card"><h2>Session length</h2><p class="sub">Minutes, most recent ' + Math.min(40, S.sessions.length) + ' sessions · averages above cover the last ' + a.count + '</p><div id="sesschart"></div></div>' +
       '<div class="card"><h2>Session history</h2><p class="sub">A session ends after ' + CFG.session_gap_minutes + " minutes without an answer · " + num(all.count) + " sessions in total</p>" +
       '<div class="scroll"><table><thead><tr><th>Date</th><th>Started</th><th class="num">Length</th><th class="num">Answers</th><th class="num">Words</th>' +
@@ -330,7 +559,48 @@
     );
   }
 
+  // --------------------------------------------- time to recall (addon/cues.py)
+
+  function recallCard() {
+    const R = S.recall;
+    const head = '<div class="card"><h2>Time to recall</h2><p class="sub">How long it takes you to come up with the answer: from the card appearing to pressing Show Answer. ' +
+      "Only cards you have seen before count. ";
+    if (!R || !R.week) {
+      return head + '</p><div class="empty">Nothing timed yet. Every Show Answer on a card past its first sight is logged from here on.</div></div>';
+    }
+    const w = R.week, lim = R.limit;
+    const value = (v) => (v == null ? "–" : v.toFixed(1) + " <small>s</small>");
+    const answers = (n) => num(n) + " answer" + (n === 1 ? "" : "s");
+    const kpi = (label, val, note) => '<div class="tile"><div class="label">' + label + '</div><div class="value">' + val +
+      '</div><div class="note">' + note + "</div></div>";
+    return head + "The figures cover the last 7 days; the line shows each day’s median against your " + lim + "-second target. " +
+      "“Whole answer” is the full time Anki records for the card, from the card appearing until you grade it, so it includes reading the answer.</p>" +
+      '<div class="kpis">' +
+      kpi("Reviews, median", value(w.review.median),
+          w.review.n ? answers(w.review.n) + " · whole answer " + secs(w.review.whole) : "none in the last 7 days") +
+      kpi("Learning steps, median", value(w.learn.median),
+          (w.learn.n ? answers(w.learn.n) : "none") + " · relearning " + (w.relearn.n ? secs(w.relearn.median) + " (" + num(w.relearn.n) + ")" : "none")) +
+      kpi("Over " + lim + " seconds", w.n ? pct(w.over / w.n) : "–",
+          w.n ? num(w.over) + " of " + answers(w.n) + (w.over ? " · " + num(w.over_pass) + " still passed" : "") : "none in the last 7 days") +
+      kpi("Sentence shown (C)", num(w.peeks),
+          w.peeks ? (w.peek_pass ? num(w.peek_pass) + " not graded Again" : "all graded Again") : "the word alone every time") +
+      '</div><div id="recallchart"></div></div>';
+  }
+
+  function drawRecall() {
+    const host = $("#recallchart"), R = S.recall;
+    if (!host) return;
+    line(host, R.daily.map((d) => {
+      const dd = dayDate(d.d);
+      return { label: fmtDay(dd), title: fmtDayLong(dd), v: d.median,
+               extra: d.n ? [["Answers timed", num(d.n)], ["Over " + R.limit + " s", num(d.over) + " (" + pct(d.over / d.n) + ")"],
+                             ["Whole answer (until graded), median", secs(d.whole)]] : [["Answers timed", "none"]] };
+    }), { name: "Median time to recall", fmt: secs, unit: " s", ref: R.limit, refLabel: R.limit + " s", height: 180,
+          label: "Median time to recall per day, last " + R.daily.length + " days" });
+  }
+
   function afterSessions() {
+    drawRecall();
     const host = $("#sesschart");
     if (!host) return;
     columns(host, S.sessions.slice(0, 40).reverse().map((s) => ({
@@ -343,6 +613,7 @@
   const POOLS = {
     internalized: ["Internalized", (w) => w.internalized],
     learned: ["Young and mature", (w) => w.cat === "young" || w.cat === "mature"],
+    lapsed: ["Lapsed — forgotten at least once", (w) => w.lapses > 0 && w.cat !== "suspended"],
     all: ["Everything studied", (w) => w.cat !== "suspended"],
   };
   const MODES = { w2m: "Word → meaning", m2w: "Meaning → word", w2r: "Word → reading" };
@@ -364,7 +635,7 @@
       return { w: w, opts: shuffle(opts) };
     });
     ui.quiz = { id: Date.now(), mode: mode, qs: qs, i: 0, answers: [], picked: null, t0: performance.now(), done: false };
-    render();
+    redraw("quiz");
   }
 
   const QUIZ_PAUSE_MS = 3000;       // how long the answer stays up before the next question
@@ -379,7 +650,7 @@
     Q.answers.push({ cid: q.w.cid, correct: ok ? 1 : 0, ms: Math.round(performance.now() - Q.t0), chose: answerOf(chosen, Q.mode) });
     Q.pausedAt = performance.now();
     call("play_audio", { cid: q.w.cid });           // the word's own pronunciation clip
-    render();
+    redraw("quiz");
     clearInterval(Q.ticker);
     Q.ticker = setInterval(() => {
       const left = QUIZ_PAUSE_MS - (performance.now() - Q.pausedAt);
@@ -395,7 +666,7 @@
     Q.done = true;
     Q.picked = null;
     call("quiz_save", { quiz_id: Q.id, mode: Q.mode, answers: Q.answers.map((a) => ({ cid: a.cid, correct: a.correct, ms: a.ms })) }, () => load(true));
-    render();
+    redraw("quiz");
   }
 
   function nextQ() {
@@ -403,7 +674,7 @@
     if (!Q || Q.done || Q.picked == null) return;
     clearInterval(Q.ticker);
     Q.i++; Q.picked = null; Q.t0 = performance.now();
-    if (Q.i >= Q.qs.length) finishQuiz(); else render();
+    if (Q.i >= Q.qs.length) finishQuiz(); else redraw("quiz");
   }
 
   function endQuiz() {
@@ -411,7 +682,7 @@
     if (!Q) return;
     clearInterval(Q.ticker);
     if (Q.answers.length && !Q.done) finishQuiz();   // keep what was answered
-    else { ui.quiz = null; render(); }
+    else { ui.quiz = null; redraw("quiz"); }
   }
 
   function quizResults(Q) {
@@ -548,7 +819,12 @@
         notepad: +$("#f_pad").value > 0 ? { open_on_lock: true, monitor: +$("#f_pad").value }
                                         : { open_on_lock: false, monitor: (CFG.notepad || {}).monitor || 2 },
       });
-      call("save_config", next, () => { ui.saved = "Saved."; load(true); });
+      call("save_config", next, () => {
+        ui.saved = "Saved.";
+        const el = $("#saved");
+        if (el) el.textContent = ui.saved;      // shown even when nothing changed, so nothing is redrawn
+        load(true);
+      });
     });
   }
 
@@ -559,47 +835,109 @@
     settings: ["Settings", viewSettings, afterSettings],
   };
 
+  /* Each tab is built into its own pane and kept. Switching tabs shows the kept pane; it is
+     built again only when the data behind it changed (GEN, bumped by load) or the window was
+     resized (the charts are drawn to the width). render() rebuilds the tab on screen.          */
+  let GEN = 0;
+  let VERSION = null;      // the stats version from dashboard.py, sent back so an unchanged load skips them
+  let META = "";
+  const panes = {};
+
+  function header() {
+    const tabs = Object.keys(VIEWS).map((k) => '<button role="tab" aria-selected="' + (ui.tab === k) + '" data-tab="' + k + '">' + VIEWS[k][0] + "</button>").join("");
+    $("#head").innerHTML = '<h1>Anki Aniki<small>' + esc(S.deck) + '</small></h1><nav role="tablist">' + tabs +
+      '</nav><button class="ghost" id="refresh" title="Reload from Anki">Refresh</button>';
+  }
+
+  function shell() {
+    if ($("#panes")) return;
+    $("#app").innerHTML = '<header id="head"></header><div id="panes"></div>';
+    $("#head").addEventListener("click", (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      if (b.id === "refresh") load("force");
+      else if (b.dataset.tab) showTab(b.dataset.tab);
+    });
+  }
+
+  function pane(tab) {
+    if (!panes[tab]) {
+      panes[tab] = document.createElement("div");
+      panes[tab].className = "pane";
+      $("#panes").appendChild(panes[tab]);
+    }
+    Object.keys(panes).forEach((k) => { panes[k].hidden = k !== tab; });
+    return panes[tab];
+  }
+
   function render() {
     hideTip();
     hidePeek();
     if (!S) return;
-    const tabs = Object.keys(VIEWS).map((k) => '<button role="tab" aria-selected="' + (ui.tab === k) + '" data-tab="' + k + '">' + VIEWS[k][0] + "</button>").join("");
-    let body;
-    if (!S.deck_found && ui.tab !== "settings") {
-      body = '<div class="card"><div class="empty">No deck called “' + esc(S.deck) + "” in this collection. Set the deck name under Settings.</div></div>";
-    } else {
-      body = VIEWS[ui.tab][1]();
-    }
+    shell();
+    header();
     const keep = document.activeElement && document.activeElement.id;
-    $("#app").innerHTML = '<header><h1>Anki Aniki<small>' + esc(S.deck) + '</small></h1><nav role="tablist">' + tabs +
-      '</nav><button class="ghost" id="refresh" title="Reload from Anki">Refresh</button></header>' + body;
-    $("nav").addEventListener("click", (e) => {
-      const b = e.target.closest("button");
-      if (b) { ui.tab = b.dataset.tab; ui.saved = ""; render(); scrollTo(0, 0); }
-    });
-    $("#refresh").addEventListener("click", () => load(true));
-    if (S.deck_found || ui.tab === "settings") VIEWS[ui.tab][2]();
-    if (keep === "wq") { const el = $("#wq"); el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+    const p = pane(ui.tab);           // shown first: the charts measure it
+    const live = S.deck_found || ui.tab === "settings";
+    p.innerHTML = live ? VIEWS[ui.tab][1]()
+      : '<div class="card"><div class="empty">No deck called “' + esc(S.deck) + "” in this collection. Set the deck name under Settings.</div></div>";
+    p.dataset.gen = GEN;
+    if (live) VIEWS[ui.tab][2]();
+    if (keep === "wq") { const el = $("#wq"); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }
   }
 
-  function load(keepQuiz) {
-    call("load", null, (res) => {
+  function showTab(tab) {
+    if (!VIEWS[tab]) return;
+    ui.scroll[ui.tab] = scrollY;
+    ui.tab = tab;
+    ui.saved = "";
+    const p = panes[tab];
+    if (p && +p.dataset.gen === GEN) {
+      hideTip(); hidePeek(); header(); pane(tab);
+      const saved = $("#saved");
+      if (saved) saved.textContent = "";
+    } else {
+      render();
+    }
+    scrollTo(0, ui.scroll[tab] || 0);
+  }
+
+  // a change to a tab that may not be on screen (the quiz's timer runs on): draw it now, or mark it stale
+  function redraw(tab) {
+    if (ui.tab === tab) render();
+    else if (panes[tab]) panes[tab].dataset.gen = -1;
+  }
+
+  /* mode: false on opening; true after a save; "soft" when the window comes back into focus
+     (leaves a question in progress alone); "force" for the Refresh button (rebuilds the stats).  */
+  function load(mode) {
+    call("load", { have: mode === "force" ? null : VERSION, force: mode === "force" }, (res) => {
       if (!res) return;
-      S = res.stats; CFG = res.config; WARDEN = res.warden; DECK_LIMIT = res.deck_new_limit == null ? null : res.deck_new_limit;
+      const meta = JSON.stringify([res.config, res.warden, res.theme, res.deck_new_limit]);
+      if (res.same && S && meta === META && mode !== "force") return;      // nothing changed: every tab stays as it is
+      if (!res.same || !S) {
+        S = res.stats;
+        VERSION = res.version || null;
+        WORD = new Map((S.words || []).map((w) => [w.cid, w]));
+        if (ui.drill && !ui.drill.days.some((d) => S.day_words && S.day_words[d])) ui.drill = null;
+      }
+      META = meta;
+      CFG = res.config; WARDEN = res.warden; DECK_LIMIT = res.deck_new_limit == null ? null : res.deck_new_limit;
       root.dataset.theme = res.theme === "light" ? "light" : "dark";
       document.body.style.background = res.theme === "light" ? "#f9f9f7" : "#0d0d0d";
-      if (!keepQuiz) ui.quiz = null;
+      GEN++;
+      if (!mode) ui.quiz = null;
       // don't yank the screen out from under a question in progress
-      if (!(ui.tab === "quiz" && ui.quiz && !ui.quiz.done && keepQuiz === "soft")) render();
+      if (!(ui.tab === "quiz" && ui.quiz && !ui.quiz.done && mode === "soft")) render();
     });
   }
 
   let resizeTimer = null;
-  addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(render, 120); });
+  addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { GEN++; render(); }, 120); });
   window.anikiRefresh = () => load("soft");
-  window.anikiTab = (t) => { if (VIEWS[t]) { ui.tab = t; render(); } };
+  window.anikiTab = (t) => showTab(t);
   window.anikiQuizDemo = (kind) => {            // used by tests/preview.py
-    ui.tab = "quiz"; ui.quizSetup.pool = "all"; startQuiz();
+    showTab("quiz"); ui.quizSetup.pool = "all"; startQuiz();
     if (kind !== "results") { pick(0); return; }
     const Q = ui.quiz;
     Q.qs.forEach((q, i) => {

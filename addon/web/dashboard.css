@@ -115,6 +115,19 @@ html, body { margin: 0 !important; padding: 0 !important; background: #0d0d0d; }
 .aniki svg .band { fill: transparent; }
 .aniki svg .band:hover, .aniki svg .band.on { fill: var(--ink); fill-opacity: 0.05; }
 .aniki svg .goal { stroke: var(--ink-2); stroke-width: 1; }
+.aniki svg .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.aniki svg .pt { fill: var(--accent); stroke: var(--surface); stroke-width: 2; pointer-events: none; }
+.aniki svg .cross { stroke: var(--axis); stroke-width: 1; pointer-events: none; }
+.aniki svg text.end { fill: var(--ink); font-weight: 600; }
+/* a second measure drawn over the bars, on the right-hand axis: neutral ink, ringed by the surface so it reads over any bar */
+.aniki svg .line2 { fill: none; stroke: var(--ink); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; pointer-events: none; }
+.aniki svg .halo { fill: none; stroke: var(--surface); stroke-width: 5; stroke-linejoin: round; stroke-linecap: round; pointer-events: none; }
+.aniki svg .pt2 { fill: var(--ink); stroke: var(--surface); stroke-width: 2; pointer-events: none; }
+.aniki svg text.axis2 { fill: var(--ink-2); }
+.aniki svg .band.pick { cursor: pointer; }
+.aniki svg .picked { fill: var(--ink); fill-opacity: 0.09; pointer-events: none; }
+.aniki .legend i.swatch-line { width: 16px; height: 2px; border-radius: 1px; background: var(--ink); vertical-align: 3px; }
+.aniki .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; margin: 4px 0 16px; }
 
 .aniki #tip { position: fixed; z-index: 50; pointer-events: none; background: var(--surface-2); color: var(--ink); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 12px; box-shadow: 0 6px 24px rgba(0,0,0,0.35); max-width: 280px; display: none; }
 .aniki #peek { position: fixed; z-index: 40; pointer-events: none; opacity: 0; transition: opacity 0.18s ease; background: var(--surface-2); color: var(--ink); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; font-size: 13px; line-height: 1.45; max-width: 480px; white-space: normal; box-shadow: 0 6px 24px rgba(0,0,0,0.35); }
@@ -125,6 +138,7 @@ html, body { margin: 0 !important; padding: 0 !important; background: #0d0d0d; }
 .aniki #tip .r { display: flex; justify-content: space-between; gap: 16px; color: var(--ink-2); }
 .aniki #tip .r b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 .aniki #tip i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+.aniki #tip .n { color: var(--muted); margin-top: 6px; }
 
 .aniki table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .aniki th { text-align: left; font-weight: 600; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--axis); white-space: nowrap; }
@@ -149,6 +163,23 @@ html, body { margin: 0 !important; padding: 0 !important; background: #0d0d0d; }
 .aniki input[type="search"], .aniki input[type="text"], .aniki input[type="number"], .aniki input[type="time"], .aniki select {
   background: var(--page); color: var(--ink); border: 1px solid var(--axis); border-radius: 7px; padding: 7px 10px; font: inherit; }
 .aniki .toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+.aniki .hscroll { overflow-x: auto; }
+.aniki .hscroll > table { min-width: 860px; }
+.aniki .pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 12px; color: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+.aniki .pager .pages { display: flex; align-items: center; gap: 6px; }
+.aniki .pager .pages > span { padding: 0 8px; }
+.aniki .pager .ghost { font-size: 12px; padding: 4px 10px; }
+.aniki .pager .ghost:disabled { opacity: 0.4; cursor: default; background: none; }
+.aniki .pager select { padding: 4px 8px; font-size: 12px; }
+
+/* drill-down: the words behind a bar */
+.aniki .drill { border-color: var(--axis); }
+.aniki .drill-grid { grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px; margin-top: 8px; }
+.aniki .drill h3 { font-size: 12px; font-weight: 600; margin: 0 0 2px; color: var(--ink); }
+.aniki .drill h3 small { color: var(--muted); font-weight: 400; margin-left: 4px; font-size: 12px; }
+.aniki .drill .empty { padding: 10px 0; text-align: left; }
+.aniki .drill-list { max-height: 360px; overflow: auto; }
+.aniki .drill-list thead th { position: sticky; top: 0; background: var(--surface); z-index: 1; }
 
 /* quiz */
 .aniki .quiz { max-width: 640px; margin: 0 auto; }

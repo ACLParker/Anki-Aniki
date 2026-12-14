@@ -1,4 +1,5 @@
-"""Everything the dashboard shows, computed from Anki's own review log.
+"""Everything the dashboard shows, computed from Anki's own review log (time to
+recall: cues.py's log, read against it).
 
 No aqt imports: `db` only needs `.all(sql, *args)` (Anki's DBProxy has it, and
 the tests wrap sqlite3 the same way), so this runs outside Anki too.
@@ -21,6 +22,8 @@ import time
 
 MATURE_DAYS = 21
 ANSWER_TYPES = (0, 1, 2, 3)
+RECALL_LIMIT_S = 5      # the routine: if nothing comes within about five seconds, show the answer
+RECALL_DAYS = 30        # how far back the dashboard's time-to-recall line goes
 
 _TAG = re.compile(r"<[^>]+>")
 _SOUND = re.compile(r"\[sound:[^\]]*\]")
@@ -110,8 +113,92 @@ def new_learned(db, ids: list[int], since_ms: int, min_answer_ms: int = 0) -> in
     return int(rows[0][0] or 0) if rows else 0
 
 
+def _median(values: list) -> float | None:
+    values = sorted(values)
+    n = len(values)
+    if not n:
+        return None
+    return values[n // 2] if n % 2 else (values[n // 2 - 1] + values[n // 2]) / 2
+
+
+def _r1(x: float | None) -> float | None:
+    return None if x is None else round(x, 1)
+
+
+def recall_summary(revlog: list, rows: list, rollover: int, today: dt.date) -> dict:
+    """Time to recall (question drawn to Show Answer, logged by cues.py) for the dashboard.
+
+    `revlog` is the deck's review log as build() reads it, (id, cid, ease, ms, type);
+    `rows` are cues.py's log, {revlog_id, ms, peeked}. Only rows whose answer is still
+    in the review log count: answers to other decks, and answers Anki undid, drop out.
+    "Whole" is Anki's own time for the same answers, question to grade (capped by the
+    deck's maximum answer time, 60 s unless changed)."""
+    answers = {rid: (ease, typ, ms) for rid, _cid, ease, ms, typ in revlog}
+    timed = []
+    for row in rows:
+        hit = answers.get(int(row["revlog_id"]))
+        if not hit:
+            continue
+        ease, typ, whole_ms = hit
+        timed.append({
+            "day": anki_day(int(row["revlog_id"]), rollover),
+            "s": int(row["ms"]) / 1000, "whole": whole_ms / 1000,
+            "kind": {0: "learn", 2: "relearn"}.get(typ, "review"),
+            "pass": ease > 1, "peeked": bool(row["peeked"]),
+        })
+    out: dict = {"limit": RECALL_LIMIT_S, "first": None, "daily": [], "week": None,
+                 "by_day": {}, "by_week": {}}
+    if not timed:
+        return out
+    first = min(t["day"] for t in timed)
+    out["first"] = first.isoformat()
+
+    by_day: dict = {}
+    by_week: dict = {}
+    for t in timed:
+        by_day.setdefault(t["day"], []).append(t)
+        if t["day"] <= today:
+            # weeks end on today, 7 days back, and so on: the same weeks the answers chart groups by
+            end = today - dt.timedelta(days=(today - t["day"]).days // 7 * 7)
+            by_week.setdefault(end, []).append(t)
+
+    def brief(ts: list) -> dict:
+        return {"n": len(ts), "median": _r1(_median([t["s"] for t in ts])),
+                "whole": _r1(_median([t["whole"] for t in ts]))}
+
+    # every day and week with a timed answer, for the line over the answers-per-day chart
+    out["by_day"] = {d.isoformat(): brief(ts) for d, ts in by_day.items()}
+    out["by_week"] = {d.isoformat(): brief(ts) for d, ts in by_week.items()}
+    d = max(first, today - dt.timedelta(days=RECALL_DAYS - 1))
+    while d <= today:
+        ts = by_day.get(d, [])
+        out["daily"].append({
+            "d": d.isoformat(), "n": len(ts),
+            "median": _r1(_median([t["s"] for t in ts])),
+            "over": sum(t["s"] > RECALL_LIMIT_S for t in ts),
+            "whole": _r1(_median([t["whole"] for t in ts])),
+        })
+        d += dt.timedelta(days=1)
+
+    week = [t for t in timed if (today - t["day"]).days < 7]
+
+    def kind(name: str) -> dict:
+        ts = [t for t in week if t["kind"] == name]
+        return {"n": len(ts), "median": _r1(_median([t["s"] for t in ts])),
+                "whole": _r1(_median([t["whole"] for t in ts]))}
+
+    over = [t for t in week if t["s"] > RECALL_LIMIT_S]
+    peeks = [t for t in week if t["peeked"]]
+    out["week"] = {
+        "n": len(week), "review": kind("review"), "learn": kind("learn"), "relearn": kind("relearn"),
+        "over": len(over), "over_pass": sum(t["pass"] for t in over),
+        "peeks": len(peeks), "peek_pass": sum(t["pass"] for t in peeks),
+    }
+    return out
+
+
 def build(db, cfg: dict, rollover: int = 4, crt: int | None = None, now: float | None = None,
-          locks: list | None = None, quiz_rows: list | None = None) -> dict:
+          locks: list | None = None, quiz_rows: list | None = None, recall_rows: list | None = None) -> dict:
     now = now or time.time()
     now_ms = int(now * 1000)
     goal = int(cfg.get("goal", 20))
@@ -194,12 +281,15 @@ def build(db, cfg: dict, rollover: int = 4, crt: int | None = None, now: float |
             pc["rev_pass"] += ease > 1
         d = anki_day(rid, rollover)
         day = days.setdefault(d, {"e": [0, 0, 0, 0], "new": 0, "seen": 0, "ms": 0,
-                                  "rev_n": 0, "rev_pass": 0})
+                                  "rev_n": 0, "rev_pass": 0, "lapsed": [],
+                                  "learned_ids": [], "seen_ids": []})
         day["e"][ease - 1] += 1
         day["ms"] += ms
         if typ == 1:
             day["rev_n"] += 1
             day["rev_pass"] += ease > 1
+            if ease == 1 and cid not in day["lapsed"]:     # a lapse: a review graded Again
+                day["lapsed"].append(cid)
 
     # ---- new words: first seen and graduated on the same study day -------
     learned_at: dict = {}                       # cid -> id of the answer that graduated it
@@ -213,7 +303,10 @@ def build(db, cfg: dict, rollover: int = 4, crt: int | None = None, now: float |
         if (graduated and pc["learn_last"] and pc["learn_ms"] >= min_answer_ms
                 and anki_day(pc["learn_last"], rollover) == first_day):
             days[first_day]["new"] += 1
+            days[first_day]["learned_ids"].append(cid)
             learned_at[cid] = pc["learn_last"]
+        else:
+            days[first_day]["seen_ids"].append(cid)
 
     today = anki_day(now_ms, rollover)
 
@@ -405,5 +498,12 @@ def build(db, cfg: dict, rollover: int = 4, crt: int | None = None, now: float |
         "locks": sorted(locks, key=lambda lk: -lk["started"])[:200],
         "quizzes": quizzes[:50],
         "quiz_total": {"n": len(quiz_rows), "ok": sum(r["correct"] for r in quiz_rows)},
+        # the words behind each day's bars, for the dashboard's drill-down: new words learned,
+        # new cards seen but not learned that day, and reviews that lapsed (graded Again)
+        "day_words": {
+            d.isoformat(): {"learned": day["learned_ids"], "seen": day["seen_ids"], "lapsed": day["lapsed"]}
+            for d, day in days.items() if day["learned_ids"] or day["seen_ids"] or day["lapsed"]
+        },
+        "recall": recall_summary(revlog, recall_rows or [], rollover, today),
     })
     return out
