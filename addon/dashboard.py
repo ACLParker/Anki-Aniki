@@ -14,7 +14,7 @@ from aqt.utils import restoreGeom, saveGeom, tooltip
 from aqt.webview import AnkiWebView
 
 from . import aniki_common as common
-from . import page, stats
+from . import page, stats, zoom
 from .bridge import bridge
 
 DAEMON_FRESH_MS = 90_000
@@ -186,6 +186,7 @@ class Dashboard(QDialog):
         layout.addWidget(self.web)
         self.web.set_bridge_command(self.on_cmd, self)
         self.web.stdHtml(page.body("dark" if theme_manager.night_mode else "light"))
+        self.web.setZoomFactor(zoom.DASHBOARD)
         restoreGeom(self, "anikiDashboard")
 
     def on_cmd(self, cmd: str):
@@ -203,6 +204,10 @@ class Dashboard(QDialog):
                 return {"ok": True}
             if name == "play_audio" and isinstance(arg, dict):
                 return {"ok": play_word_audio(int(arg.get("cid") or 0))}
+            if name == "zoom" and isinstance(arg, dict):
+                # the page says when a quiz question comes up and goes: see zoom.py
+                self.web.setZoomFactor(zoom.QUIZ if arg.get("quiz") else zoom.DASHBOARD)
+                return {"ok": True}
         except Exception:
             traceback.print_exc()
             return {"ok": False}

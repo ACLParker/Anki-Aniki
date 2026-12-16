@@ -65,6 +65,9 @@ DEFAULT_CONFIG = {
     "session_gap_minutes": 15,
     # a word counts as "internalized" once its review interval reaches this
     "internalized_days": 21,
+    # --- quizzes ----------------------------------------------------------------
+    # seconds to answer each quiz question; no answer by then counts as wrong (0 = no limit)
+    "quiz_seconds": 8,
     # --- what is drawn behind Anki and foobar ----------------------------------
     "backdrop": {
         "color": "#000000",
@@ -169,6 +172,7 @@ def sanitize_config(cfg: dict) -> dict:
     cfg["warn_minutes"] = as_int(cfg.get("warn_minutes"), 5, 0, 120)
     cfg["session_gap_minutes"] = as_int(cfg.get("session_gap_minutes"), 15, 1, 240)
     cfg["internalized_days"] = as_int(cfg.get("internalized_days"), 21, 1, 3650)
+    cfg["quiz_seconds"] = as_int(cfg.get("quiz_seconds"), 8, 0, 120)
     phrase = str(cfg.get("hatch_phrase") or "").strip()
     cfg["hatch_phrase"] = phrase or DEFAULT_CONFIG["hatch_phrase"]
     cfg["hatch_hotkey"] = str(cfg.get("hatch_hotkey") or DEFAULT_CONFIG["hatch_hotkey"]).lower()

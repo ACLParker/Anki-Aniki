@@ -200,6 +200,10 @@ html, body { margin: 0 !important; padding: 0 !important; background: #0d0d0d; }
 .aniki .quiz .drain { height: 2px; background: var(--grid); border-radius: 1px; margin-top: 12px; overflow: hidden; }
 .aniki .quiz .drain > i { display: block; height: 100%; width: 100%; background: var(--muted); transform-origin: left; animation: aniki-drain linear forwards; }
 @keyframes aniki-drain { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+/* the time left to answer, as opposed to the pause after an answer */
+.aniki .quiz .drain.clock > i { background: var(--accent); }
+.aniki .quiz .foot .late { color: var(--bad); font-weight: 600; }
+.aniki td.late { color: var(--muted); font-style: italic; }
 .aniki .result-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
 .aniki .result-head .actions { display: flex; gap: 8px; }
 .aniki .verdict { font-weight: 600; color: var(--ink); }

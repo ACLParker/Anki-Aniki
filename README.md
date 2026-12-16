@@ -150,6 +150,7 @@ Tools → **Anki Aniki dashboard** → Settings in Anki, or edit
 | `notepad.open_on_lock`, `notepad.monitor` | `true`, `2` | Open the notepad as a lock engages, on this monitor (1 = primary) |
 | `session_gap_minutes` | `15` | Idle time that splits two sessions in the stats |
 | `internalized_days` | `21` | Review interval at which a word enters the quiz pool |
+| `quiz_seconds` | `8` | Time to answer each quiz question; no answer by then counts as wrong. `0` turns the limit off. The clock stops while the dashboard is minimized or put away for a lock |
 | `backdrop.color`, `backdrop.widgets` | `#000000`, `["status_line"]` | What is drawn behind the allowed windows |
 
 ## The space behind the windows
@@ -178,6 +179,7 @@ addon/              the Anki add-on (copied to Anki2/addons21/anki_aniki)
   stats.py          all dashboard numbers, and what counts as a new word learned, from Anki's review log
   dashboard.py      the dashboard window; web/ holds its page
   notepad.py        the notepad window (web/notepad.*); notepad.txt holds its text
+  zoom.py           default zoom: dashboard 1.2, quiz questions and the reviewer 1.4
 tests/              test_stats.py, test_new_words.py, test_cues.py, dry_run_lock.py, preview.py
 ```
 

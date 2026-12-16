@@ -634,20 +634,52 @@
       }
       return { w: w, opts: shuffle(opts) };
     });
-    ui.quiz = { id: Date.now(), mode: mode, qs: qs, i: 0, answers: [], picked: null, t0: performance.now(), done: false };
+    // the time limit is the one set when the quiz starts; 0 means none
+    const limit = Math.max(0, +(CFG && CFG.quiz_seconds) || 0) * 1000;
+    ui.quiz = { id: Date.now(), mode: mode, qs: qs, i: 0, answers: [], picked: null, t0: performance.now(), done: false, limit: limit };
     redraw("quiz");
+    armQuestion();
   }
 
   const QUIZ_PAUSE_MS = 3000;       // how long the answer stays up before the next question
+  const TIMED_OUT = -1;             // Q.picked when the clock ran out before an answer
+
+  // the clock on the question now on screen: when it runs out, the question counts as wrong
+  function armQuestion() {
+    const Q = ui.quiz;
+    clearInterval(Q.ticker);
+    if (!Q.limit) return;
+    const id = setInterval(() => {
+      if (ui.quiz !== Q || Q.done || Q.picked != null) { clearInterval(id); return; }
+      if (document.hidden) return;              // stopped while the window is away: see visibilitychange
+      const left = Q.limit - (performance.now() - Q.t0);
+      if (left <= 0) { timeOut(); return; }
+      const el = $("#qleft");
+      if (el) el.textContent = Math.ceil(left / 1000);
+    }, 100);
+    Q.ticker = id;
+  }
 
   function pick(k) {
     const Q = ui.quiz;
     if (!Q || Q.done || Q.picked != null) return;
     const q = Q.qs[Q.i], chosen = q.opts[k];
     if (!chosen) return;
-    const ok = chosen.cid === q.w.cid;
+    if (Q.limit && performance.now() - Q.t0 >= Q.limit) { timeOut(); return; }   // too late, if only just
+    reveal(k, chosen.cid === q.w.cid, Math.round(performance.now() - Q.t0), answerOf(chosen, Q.mode));
+  }
+
+  function timeOut() {
+    const Q = ui.quiz;
+    if (!Q || Q.done || Q.picked != null) return;
+    reveal(TIMED_OUT, false, Q.limit, null);
+  }
+
+  // an answer is in (or the time is up): show the right one, read the word, and move on after a pause
+  function reveal(k, ok, ms, chose) {
+    const Q = ui.quiz, q = Q.qs[Q.i];
     Q.picked = k;
-    Q.answers.push({ cid: q.w.cid, correct: ok ? 1 : 0, ms: Math.round(performance.now() - Q.t0), chose: answerOf(chosen, Q.mode) });
+    Q.answers.push({ cid: q.w.cid, correct: ok ? 1 : 0, ms: ms, chose: chose });
     Q.pausedAt = performance.now();
     call("play_audio", { cid: q.w.cid });           // the word's own pronunciation clip
     redraw("quiz");
@@ -674,7 +706,7 @@
     if (!Q || Q.done || Q.picked == null) return;
     clearInterval(Q.ticker);
     Q.i++; Q.picked = null; Q.t0 = performance.now();
-    if (Q.i >= Q.qs.length) finishQuiz(); else redraw("quiz");
+    if (Q.i >= Q.qs.length) finishQuiz(); else { redraw("quiz"); armQuestion(); }
   }
 
   function endQuiz() {
@@ -696,7 +728,7 @@
         list.map((a) => {
           const w = byCid[a.cid];
           return '<tr><td class="word">' + wordCell(w) + '</td><td class="meaning">' + esc(w.meaning) + "</td>" +
-            (missed ? '<td class="meaning">' + esc(a.chose) + "</td>" : '<td class="num">' + (a.ms / 1000).toFixed(1) + " s</td>") + "</tr>";
+            (missed ? (a.chose == null ? '<td class="late">Time ran out</td>' : '<td class="meaning">' + esc(a.chose) + "</td>") : '<td class="num">' + (a.ms / 1000).toFixed(1) + " s</td>") + "</tr>";
         }).join("") + "</tbody></table>");
     return '<div class="card"><div class="result-head"><div class="tile"><div class="label">Quiz finished · ' + MODES[Q.mode] + "</div>" +
       '<div class="value">' + right.length + " <small>/ " + Q.answers.length + " correct" + (skipped ? " · " + skipped + " not reached" : "") + "</small></div></div>" +
@@ -710,10 +742,11 @@
     const Q = ui.quiz, set = ui.quizSetup;
     if (Q && Q.done) return quizResults(Q);
     if (Q) {
-      const q = Q.qs[Q.i], mode = Q.mode, shown = Q.picked != null;
+      const q = Q.qs[Q.i], mode = Q.mode, shown = Q.picked != null, late = Q.picked === TIMED_OUT;
       const prompt = mode === "m2w" ? q.w.meaning : q.w.word;
       const last = Q.i === Q.qs.length - 1;
-      const elapsed = shown ? Math.round(performance.now() - Q.pausedAt) : 0;
+      const elapsed = Math.round(performance.now() - (shown ? Q.pausedAt : Q.t0));
+      const clock = !shown && Q.limit;      // the question's own time limit, running
       return '<div class="card quiz"><div class="prompt"><div class="big' + (mode === "m2w" ? " en" : "") + '">' + esc(prompt) + "</div>" +
         '<div class="hint">' + (shown ? esc(q.w.word + (q.w.reading && q.w.reading !== q.w.word ? " · " + q.w.reading : "") + " — " + q.w.meaning) : MODES[mode]) + "</div></div>" +
         '<div class="opts" id="opts">' + q.opts.map((o, k) => {
@@ -721,19 +754,25 @@
           return '<button data-k="' + k + '" class="' + cls + '"' + (shown ? " disabled" : "") + "><kbd>" + (k + 1) + "</kbd><span>" + esc(answerOf(o, mode)) +
             "</span>" + (shown && right ? '<span class="mark">✓ correct answer</span>' : shown && k === Q.picked ? '<span class="mark">✕ your answer</span>' : "") + "</button>";
         }).join("") + "</div>" +
-        '<div class="foot"><span>Question ' + (Q.i + 1) + " of " + Q.qs.length + " · " + Q.answers.filter((a) => a.correct).length + " correct</span>" +
+        '<div class="foot"><span>Question ' + (Q.i + 1) + " of " + Q.qs.length + " · " + Q.answers.filter((a) => a.correct).length + " correct" +
+        (late ? ' · <b class="late">time ran out</b>' : "") + "</span>" +
         (shown
           ? '<span class="next">' + (last ? "Results" : "Next question") + ' in <b id="qcount">' + Math.max(1, Math.ceil((QUIZ_PAUSE_MS - elapsed) / 1000)) +
             '</b> s<button class="ghost" id="qnext">Skip (Enter)</button></span>'
-          : '<button class="ghost" id="qquit">End quiz</button>') + "</div>" +
-        (shown ? '<div class="drain"><i style="animation-duration:' + QUIZ_PAUSE_MS + "ms;animation-delay:-" + elapsed + 'ms"></i></div>' : "") + "</div>";
+          : '<span class="next">' + (clock ? '<span><b id="qleft">' + Math.max(1, Math.ceil((Q.limit - elapsed) / 1000)) + "</b> s left</span>" : "") +
+            '<button class="ghost" id="qquit">End quiz</button></span>') + "</div>" +
+        (shown ? '<div class="drain"><i style="animation-duration:' + QUIZ_PAUSE_MS + "ms;animation-delay:-" + elapsed + 'ms"></i></div>'
+          : clock ? '<div class="drain clock"><i style="animation-duration:' + Q.limit + "ms;animation-delay:-" + elapsed + 'ms"></i></div>' : "") + "</div>";
     }
     const counts = Object.fromEntries(Object.keys(POOLS).map((k) => [k, S.words.filter((w) => POOLS[k][1](w) && usable(w, set.mode)).length]));
     const enough = counts[set.pool] >= 4;
     const shaky = S.words.filter((w) => w.quiz_n >= 2 && w.quiz_ok / w.quiz_n < 0.75).sort((a, b) => a.quiz_ok / a.quiz_n - b.quiz_ok / b.quiz_n).slice(0, 10);
     const qt = S.quiz_total;
     const sel = (id, opts, cur) => '<select id="' + id + '">' + opts.map((o) => '<option value="' + o[0] + '"' + (String(o[0]) === String(cur) ? " selected" : "") + ">" + esc(o[1]) + "</option>").join("") + "</select>";
-    return '<div class="card"><h2>Reinforcement quiz</h2><p class="sub">Multiple choice on words you already know. After each answer the word is read aloud and the next question follows in ' + (QUIZ_PAUSE_MS / 1000) +
+    const limit = CFG.quiz_seconds;
+    return '<div class="card"><h2>Reinforcement quiz</h2><p class="sub">Multiple choice on words you already know' +
+      (limit ? ", " + limit + " second" + (limit === 1 ? "" : "s") + " for each question: no answer by then counts as wrong" : "") +
+      ". After each answer the word is read aloud and the next question follows in " + (QUIZ_PAUSE_MS / 1000) +
       " seconds. Quizzes never change Anki’s scheduling and do not count toward the lock.</p>" +
       '<div class="toolbar">' + sel("qpool", Object.keys(POOLS).map((k) => [k, POOLS[k][0] + " (" + counts[k] + ")"]), set.pool) +
       sel("qmode", Object.entries(MODES), set.mode) + sel("qlen", [[10, "10 questions"], [20, "20 questions"], [40, "40 questions"]], set.len) +
@@ -770,6 +809,21 @@
     else if ((e.key === "Enter" || e.key === " ") && Q.picked != null) { nextQ(); e.preventDefault(); }
   });
 
+  /* A question's clock stops while the dashboard is out of sight (minimized, or put away as a
+     lock engages), so a quiz left running is not marked wrong question by question meanwhile.
+     Coming back, the clock is moved on by the time away and picks up where it stopped. */
+  let hiddenAt = null;
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) { hiddenAt = performance.now(); return; }
+    const Q = ui.quiz;
+    if (hiddenAt != null && Q && !Q.done && Q.picked == null && Q.limit) {
+      const now = performance.now();
+      Q.t0 += now - Math.max(hiddenAt, Q.t0);   // the question may have come up while away
+      redraw("quiz");                            // its bar is a CSS animation: redraw it at the right point
+    }
+    hiddenAt = null;
+  });
+
   // --------------------------------------------------------------- settings
   function viewSettings() {
     const c = CFG, dn = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
@@ -800,6 +854,10 @@
       '<div class="card"><h2>Statistics</h2><p class="sub">How the dashboard reads your history</p><div class="form">' +
       row("Session gap", "Minutes without an answer that end a session.", '<input type="number" id="f_gap" min="1" max="240" value="' + c.session_gap_minutes + '" style="width:90px">') +
       row("Internalized after", "Days of review interval before a word enters the quiz pool.", '<input type="number" id="f_intern" min="1" max="3650" value="' + c.internalized_days + '" style="width:90px">') +
+      "</div></div>" +
+      '<div class="card"><h2>Quiz</h2><p class="sub">The reinforcement quizzes on the Quiz tab</p><div class="form">' +
+      row("Time per question", "Seconds to answer each question. No answer by then counts as wrong; 0 turns the limit off. A quiz already running keeps the limit it started with.",
+        '<input type="number" id="f_quizsec" min="0" max="120" value="' + c.quiz_seconds + '" style="width:90px">') +
       '</div></div><button class="primary" id="save">Save settings</button><span class="saved" id="saved">' + esc(ui.saved) + "</span>";
   }
 
@@ -815,6 +873,7 @@
         lock_time: $("#f_time").value, lock_days: days, warn_minutes: +$("#f_warn").value,
         min_answer_seconds: +$("#f_minans").value, hatch_phrase: $("#f_phrase").value,
         session_gap_minutes: +$("#f_gap").value, internalized_days: +$("#f_intern").value,
+        quiz_seconds: +$("#f_quizsec").value,
         mixer_hotkey: $("#f_mixer").value.trim().toLowerCase(),
         notepad: +$("#f_pad").value > 0 ? { open_on_lock: true, monitor: +$("#f_pad").value }
                                         : { open_on_lock: false, monitor: (CFG.notepad || {}).monitor || 2 },
@@ -884,6 +943,18 @@
     p.dataset.gen = GEN;
     if (live) VIEWS[ui.tab][2]();
     if (keep === "wq") { const el = $("#wq"); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }
+    syncZoom();
+  }
+
+  /* A quiz question on screen is zoomed in further than the rest of the dashboard. The window
+     does the zooming (dashboard.py, zoom.py); the page only says when to switch. The resize
+     that follows redraws the tab, which picks up the question and its clock where they are. */
+  let zoomedForQuiz = false;
+  function syncZoom() {
+    const want = ui.tab === "quiz" && !!ui.quiz && !ui.quiz.done;
+    if (want === zoomedForQuiz) return;
+    zoomedForQuiz = want;
+    call("zoom", { quiz: want });
   }
 
   function showTab(tab) {
@@ -896,6 +967,7 @@
       hideTip(); hidePeek(); header(); pane(tab);
       const saved = $("#saved");
       if (saved) saved.textContent = "";
+      syncZoom();
     } else {
       render();
     }
@@ -940,6 +1012,7 @@
     showTab("quiz"); ui.quizSetup.pool = "all"; startQuiz();
     if (kind !== "results") { pick(0); return; }
     const Q = ui.quiz;
+    clearInterval(Q.ticker);
     Q.qs.forEach((q, i) => {
       const o = i % 3 === 1 ? q.opts.find((x) => x.cid !== q.w.cid) : q.w;
       Q.answers.push({ cid: q.w.cid, correct: o.cid === q.w.cid ? 1 : 0, ms: 1500 + i * 240, chose: answerOf(o, Q.mode) });
